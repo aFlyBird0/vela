@@ -23,6 +23,8 @@ public final class RemoteHostService {
     private var companionDisplays: [UInt32: VirtualDisplay] = [:]
     private var companionAuthenticationDisplay: VirtualDisplay?
     private var companionDisplayAssertion: IOPMAssertionID?
+    private var restoredLockScreenAssertion: IOPMAssertionID?
+    private var restoredLockScreenRelease: Task<Void, Never>?
     private var companionBlackoutStarting = false
     private var companionDisplayRecovery: Task<Void, Never>?
     private var closeRemoteDisplayAfterCompanionBlackout = false
@@ -301,7 +303,10 @@ public final class RemoteHostService {
         authenticationEpoch = UUID()
         let oldServer = server; server = nil
         await disconnect()
-        if restoreCompanion { await restoreCompanionBlackout() }
+        if restoreCompanion {
+            await restoreCompanionBlackout()
+            releaseRestoredLockScreenAssertion()
+        }
         if !blackout.isActive { discardPrivacyDisplay() }
         sessions.revokeAll()
         privacyIntent = RemotePrivacyIntent()
@@ -376,6 +381,7 @@ public final class RemoteHostService {
     public func suspend(_ suspend: Bool) async {
         suspended = suspend
         if suspend {
+            releaseRestoredLockScreenAssertion()
             await restoreCompanionBlackout()
             await disconnect()
             releasePower()
@@ -404,6 +410,7 @@ public final class RemoteHostService {
     private func refreshDesktopSession() async {
         let current = DesktopSessionSnapshot.current()
         input.destination = current.locked ? .lockScreen : .desktop
+        if !current.locked || !current.onConsole { releaseRestoredLockScreenAssertion() }
         guard current != desktopSession else { return }
         desktopSession = current
         desktopSessionRevision = UUID()
@@ -602,7 +609,8 @@ public final class RemoteHostService {
     private func releasePower() { if let powerAssertion { IOPMAssertionRelease(powerAssertion) }; powerAssertion = nil }
 
     public func beginCompanionBlackout(lockBeforeRestore: Bool = false,
-                                       preparePrivacyScreen: ((UInt32) async throws -> Void)? = nil) async throws {
+                                       preparePrivacyScreen: ((UInt32) async throws -> Void)? = nil,
+                                       coverDisplayTransition: ((VirtualDisplayConfiguration?) async throws -> Void)? = nil) async throws {
         let localAuthentication = preparePrivacyScreen != nil
         guard PhysicalDisplayBlackout.isAvailable, VirtualDisplay.isAvailable else {
             throw RemoteError.message("This system does not support disabling physical displays.")
@@ -636,20 +644,25 @@ public final class RemoteHostService {
             guard mayCommit() else {
                 throw RemoteError.message("The current user session or virtual display is unavailable.")
             }
+            try await coverDisplayTransition?(nil)
             // A previous private recovery may have to lock the console. Leave
             // that to its existing recovery path before starting a local action.
             try await blackout.recoverPreviousSession(allowLock: false)
             let snapshot = try PhysicalDisplaySnapshot()
             for (id, configuration) in snapshot.configurations.sorted(by: { $0.key < $1.key }) {
+                try await coverDisplayTransition?(configuration)
                 guard mayCommit() else { throw RemoteError.message("Virtual display creation canceled.") }
                 let display = try VirtualDisplay(configuration: configuration)
                 try await display.prepare(mayConfigure: mayCommit)
                 replacements[id] = display
             }
             if let preparePrivacyScreen {
-                let display = try VirtualDisplay(configuration: .init(width: 1920, height: 1080, hiDPI: false))
-                companionAuthenticationDisplay = display
-                try await display.prepare(mayConfigure: mayCommit)
+                let modes = snapshot.privacyConfigurations.values
+                guard mayCommit(), let mode = modes.max(by: { $0.width * $0.height < $1.width * $1.height }) else {
+                    throw RemoteError.message("Virtual display creation canceled.")
+                }
+                let display = try await prepareCompanionAuthenticationDisplay(
+                    mode: mode, mayCommit: mayCommit, coverDisplayTransition: coverDisplayTransition)
                 try await preparePrivacyScreen(display.id)
             }
             var assertion = IOPMAssertionID(0)
@@ -662,6 +675,7 @@ public final class RemoteHostService {
             input.enabled = false
             losslessSender.stop()
             capture.beginSessionTransition()
+            try await coverDisplayTransition?(nil)
             try await blackout.begin(snapshot: snapshot, replacements: replacements.mapValues(\.id),
                                      lockBeforeRestore: lockBeforeRestore, localAuthentication: localAuthentication,
                                      authenticationDisplayID: companionAuthenticationDisplay?.id,
@@ -672,8 +686,7 @@ public final class RemoteHostService {
                 onCompanionBlackoutChange?(true)
             } else {
                 for display in replacements.values { display.close() }
-                companionAuthenticationDisplay?.close()
-                companionAuthenticationDisplay = nil
+                closeCompanionAuthenticationDisplay()
                 if closeRemoteDisplayAfterCompanionBlackout { closeRemoteVirtualDisplay() }
                 releaseCompanionDisplayAssertion()
             }
@@ -697,6 +710,69 @@ public final class RemoteHostService {
     private func releaseCompanionDisplayAssertion() {
         if let companionDisplayAssertion { IOPMAssertionRelease(companionDisplayAssertion) }
         companionDisplayAssertion = nil
+    }
+
+    nonisolated static func lockScreenDisplayGrace(_ session: DesktopSessionSnapshot, suspended: Bool) -> TimeInterval? {
+        guard !suspended, session.available, session.loginDone, session.onConsole, session.locked else { return nil }
+        return 15
+    }
+
+    private func holdRestoredLockScreenDisplay() {
+        guard let timeout = Self.lockScreenDisplayGrace(DesktopSessionSnapshot.current(), suspended: suspended) else { return }
+        releaseRestoredLockScreenAssertion()
+        var assertion = IOPMAssertionID(0)
+        // loginwindow starts its idle timer before the physical outputs reconnect.
+        // A system-timed assertion gives the visible lock screen time for local input.
+        let result = IOPMAssertionCreateWithDescription(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            "Vela: restored macOS lock screen" as CFString, nil, nil, nil,
+            timeout, "TimeoutActionRelease" as CFString, &assertion)
+        guard result == kIOReturnSuccess else { return }
+        restoredLockScreenAssertion = assertion
+        restoredLockScreenRelease = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard !Task.isCancelled else { return }
+            self?.restoredLockScreenRelease = nil
+            self?.releaseRestoredLockScreenAssertion()
+        }
+    }
+
+    private func releaseRestoredLockScreenAssertion() {
+        restoredLockScreenRelease?.cancel()
+        restoredLockScreenRelease = nil
+        if let restoredLockScreenAssertion { IOPMAssertionRelease(restoredLockScreenAssertion) }
+        restoredLockScreenAssertion = nil
+    }
+
+    private func closeCompanionAuthenticationDisplay() {
+        companionAuthenticationDisplay?.close()
+        companionAuthenticationDisplay = nil
+    }
+
+    private func prepareCompanionAuthenticationDisplay(
+        mode: VirtualDisplayConfiguration, mayCommit: () -> Bool,
+        coverDisplayTransition: ((VirtualDisplayConfiguration?) async throws -> Void)?
+    ) async throws -> VirtualDisplay {
+        try await coverDisplayTransition?(mode)
+        guard mayCommit() else { throw RemoteError.message("Virtual display creation canceled.") }
+        do {
+            let display = try VirtualDisplay(configuration: mode)
+            companionAuthenticationDisplay = display
+            try await display.prepare(mayConfigure: mayCommit)
+            return display
+        } catch {
+            let fallback: VirtualDisplayConfiguration = mode.height > mode.width
+                ? .init(width: 1440, height: 2560, hiDPI: true)
+                : .init(width: 2560, height: 1440, hiDPI: true)
+            guard mayCommit(), mode != fallback else { throw error }
+            closeCompanionAuthenticationDisplay()
+            try await coverDisplayTransition?(fallback)
+            guard mayCommit() else { throw RemoteError.message("Virtual display creation canceled.") }
+            let replacement = try VirtualDisplay(configuration: fallback)
+            companionAuthenticationDisplay = replacement
+            try await replacement.prepare(mayConfigure: mayCommit)
+            record("companion-privacy-mode-fallback", ["width": String(fallback.width), "height": String(fallback.height)])
+            return replacement
+        }
     }
 
     private func retargetCompanionCapture(to id: UInt32) {
@@ -762,9 +838,9 @@ public final class RemoteHostService {
             let retiringRemote = closeRemoteDisplayAfterCompanionBlackout ? virtualDisplay?.id : nil
             let candidates = [physical, selection, CGMainDisplayID()].compactMap { $0 }
                 + DesktopCapture.displayMetadata().map(\.id)
-            let target = candidates.first {
-                $0 != retiringRemote && $0 != privacyDisplay?.id && $0 != companionAuthenticationDisplay?.id &&
-                    CGDisplayIsOnline($0) != 0 && CGDisplayIsActive($0) != 0
+            let target = candidates.first { id in
+                id != retiringRemote && id != privacyDisplay?.id && id != companionAuthenticationDisplay?.id &&
+                    CGDisplayIsOnline(id) != 0 && CGDisplayIsActive(id) != 0
             } ?? CGMainDisplayID()
             if DesktopSessionSnapshot.current().locked { lockDisplayIdentity = DesktopDisplayIdentity(displayID: CGMainDisplayID()) }
             retargetCompanionCapture(to: target)
@@ -772,9 +848,9 @@ public final class RemoteHostService {
         }
         for display in companionDisplays.values { display.close() }
         companionDisplays.removeAll()
-        companionAuthenticationDisplay?.close()
-        companionAuthenticationDisplay = nil
+        closeCompanionAuthenticationDisplay()
         if closeRemoteDisplayAfterCompanionBlackout { closeRemoteVirtualDisplay() }
+        holdRestoredLockScreenDisplay()
         releaseCompanionDisplayAssertion()
         onCompanionBlackoutChange?(false)
     }
@@ -1510,7 +1586,8 @@ public final class RemoteHostService {
     private func currentDisplays() -> [RemoteDisplay] {
         guard !companionBlackoutActive || blackout.isIsolated else { return [] }
         return describeDisplays(DesktopCapture.displayMetadata().filter {
-            if $0.id == companionAuthenticationDisplay?.id || blackout.isAuthenticationDisplay($0.id) { return false }
+            let id = $0.id
+            if id == companionAuthenticationDisplay?.id || blackout.isAuthenticationDisplay(id) { return false }
             return privateOwner != nil ? $0.id == privacyDisplay?.id : $0.id != privacyDisplay?.id
         })
     }

@@ -741,7 +741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 try await service.beginCompanionBlackout(lockBeforeRestore: recovery == .systemLockScreen,
                     preparePrivacyScreen: privacyScreen.map { screen in
                         { id in try await screen.prepare(on: id) }
-                    })
+                    }, coverDisplayTransition: { try await countdown.prepareDisplayTransition(for: $0) })
             } catch is CancellationError {
             } catch {
                 countdown.stop()

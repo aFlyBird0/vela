@@ -43,12 +43,14 @@ public struct PhysicalDisplaySnapshot {
     fileprivate let displays: [BlackoutDisplay]
     fileprivate let mainID: UInt32
     public let configurations: [UInt32: VirtualDisplayConfiguration]
+    public let privacyConfigurations: [UInt32: VirtualDisplayConfiguration]
 
     public init() throws {
         guard let ids = BlackoutLayout.onlineDisplays() else { throw RemoteError.message("Unable to read the display layout.") }
         mainID = CGMainDisplayID()
         displays = try ids.map(BlackoutDisplay.init)
         var configurations: [UInt32: VirtualDisplayConfiguration] = [:]
+        var privacyConfigurations: [UInt32: VirtualDisplayConfiguration] = [:]
         for display in displays {
             var physical = false
             guard APDisplayIsPhysical(display.id, &physical) else {
@@ -61,10 +63,13 @@ public struct PhysicalDisplaySnapshot {
                     width: Int(bounds.width), height: Int(bounds.height),
                     pixelWidth: rotated ? display.pixelHeight : display.pixelWidth,
                     pixelHeight: rotated ? display.pixelWidth : display.pixelHeight)
+                privacyConfigurations[display.id] = Self.privacyMode(
+                    width: Int(bounds.width), height: Int(bounds.height))
             }
         }
         guard !configurations.isEmpty else { throw RemoteError.message("There are no physical displays to turn off.") }
         self.configurations = configurations
+        self.privacyConfigurations = privacyConfigurations
     }
 
     nonisolated static func replacementMode(width: Int, height: Int, pixelWidth: Int, pixelHeight: Int) -> VirtualDisplayConfiguration {
@@ -78,10 +83,26 @@ public struct PhysicalDisplaySnapshot {
         return .init(width: max(640, Int(w * scale / 2) * 2),
                      height: max(480, Int(h * scale / 2) * 2), hiDPI: false)
     }
+
+    nonisolated static func privacyMode(width: Int, height: Int) -> VirtualDisplayConfiguration {
+        let portrait = height > width
+        let minimumWidth = portrait ? 480 : 640
+        let minimumHeight = portrait ? 640 : 480
+        let w = Double(max(minimumWidth, width))
+        let h = Double(max(minimumHeight, height))
+        // Scale the original logical size only when its 2x backing would exceed the virtual display budget.
+        let scale = min(1, 1920 / w, 1920 / h, sqrt(Double(1920 * 1080) / (w * h)))
+        return .init(width: max(minimumWidth, Int(w * scale)) * 2,
+                     height: max(minimumHeight, Int(h * scale)) * 2, hiDPI: true)
+    }
 }
 
 public struct BlackoutLayout: Codable, Sendable {
     private static let logger = Logger(subsystem: "app.aiomni.awakepet", category: "display-recovery")
+    private struct OutputMode: Equatable {
+        let bounds: CGRect
+        let id: Int32?
+    }
     let owner: Int32
     let virtualID: UInt32
     let displays: [BlackoutDisplay]
@@ -91,6 +112,8 @@ public struct BlackoutLayout: Codable, Sendable {
     let replacements: [UInt32: UInt32]?
     let replacementDisplays: [BlackoutDisplay]?
     let localAuthentication: Bool?
+    // Some development builds persisted a separate source for each output.
+    let authenticationDisplays: [UInt32: BlackoutDisplay]?
     let authenticationDisplay: BlackoutDisplay?
 
     public static var supported: Bool { APDisplayPowerIsAvailable() }
@@ -111,6 +134,7 @@ public struct BlackoutLayout: Codable, Sendable {
         replacements = nil
         replacementDisplays = nil
         localAuthentication = nil
+        authenticationDisplays = nil
         authenticationDisplay = nil
     }
 
@@ -133,6 +157,7 @@ public struct BlackoutLayout: Codable, Sendable {
         self.localAuthentication = localAuthentication
         self.replacements = replacements
         replacementDisplays = try ids.map(BlackoutDisplay.init)
+        authenticationDisplays = nil
         authenticationDisplay = try authenticationDisplayID.map(BlackoutDisplay.init)
     }
 
@@ -141,9 +166,15 @@ public struct BlackoutLayout: Codable, Sendable {
         return Set(displays.map(\.id)).subtracting([virtualID])
     }
 
+    var authenticationMirrors: [UInt32: UInt32] {
+        if let authenticationDisplays { return authenticationDisplays.mapValues(\.id) }
+        guard let authenticationDisplay else { return [:] }
+        return Dictionary(uniqueKeysWithValues: disabledIDs.map { ($0, authenticationDisplay.id) })
+    }
+
     private var expectedBefore: Set<UInt32> {
         Set(displays.map(\.id)).union(replacements.map { Set($0.values) } ?? [])
-            .union(authenticationDisplay.map { [$0.id] } ?? [])
+            .union(authenticationMirrors.values)
     }
 
     static func onlineDisplays() -> [UInt32]? {
@@ -163,11 +194,12 @@ public struct BlackoutLayout: Codable, Sendable {
         guard session.available, session.loginDone, session.onConsole,
               !session.locked || (replacements == nil && lockBeforeRestore == true),
               CGDisplayIsOnline(virtualID) == 1 else { throw RemoteError.message("The current user session or virtual display is unavailable.") }
+        // WindowServer can shift the physical origins while inserting the
+        // replacement displays. The saved origins are applied during recovery.
         guard Self.onlineDisplays().map(Set.init) == expectedBefore,
               replacements == nil || (CGMainDisplayID() == mainID && displays.allSatisfy { saved in
                   CGDisplayMirrorsDisplay(saved.id) == saved.mirror &&
-                      CGDisplayCopyDisplayMode(saved.id)?.ioDisplayModeID == saved.modeID &&
-                      CGDisplayBounds(saved.id).origin == CGPoint(x: Int(saved.x), y: Int(saved.y))
+                      CGDisplayCopyDisplayMode(saved.id)?.ioDisplayModeID == saved.modeID
               }) else {
             throw RemoteError.message("The display layout changed. Try connecting again.")
         }
@@ -198,16 +230,30 @@ public struct BlackoutLayout: Codable, Sendable {
     // Establish the protected source while the physical outputs accept layout changes.
     private func mirrorPhysicalDisplays(to source: UInt32) throws {
         let error = RemoteError.message("The physical display privacy screen could not be opened.")
+        // Keep all physical outputs in one mirror group. Separate groups can
+        // be lost when WindowServer re-enables the outputs.
         var transaction: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&transaction) == .success, let transaction else { throw error }
-        for id in disabledIDs {
-            guard CGConfigureDisplayMirrorOfDisplay(transaction, id, source) == .success else {
+        for id in disabledIDs.sorted() {
+            let result = CGConfigureDisplayMirrorOfDisplay(transaction, id, source)
+            guard result == .success else {
                 CGCancelDisplayConfiguration(transaction)
+                Self.logger.error("Could not stage privacy mirror for display \(id): \(result.rawValue)")
                 throw error
             }
         }
-        guard CGCompleteDisplayConfiguration(transaction, .forSession) == .success,
-              disabledIDs.allSatisfy({ CGDisplayMirrorsDisplay($0) == source }) else { throw error }
+        let result = CGCompleteDisplayConfiguration(transaction, .forSession)
+        guard result == .success else {
+            Self.logger.error("Could not commit privacy mirror group: \(result.rawValue)")
+            throw error
+        }
+        for id in disabledIDs {
+            let actual = CGDisplayMirrorsDisplay(id)
+            guard actual == source else {
+                Self.logger.error("Privacy mirror mismatch for display \(id): expected \(source), got \(actual)")
+                throw error
+            }
+        }
     }
 
     private func configureArrangement(_ configuration: CGDisplayConfigRef, ids: [(BlackoutDisplay, UInt32)]) -> Bool {
@@ -244,14 +290,15 @@ public struct BlackoutLayout: Codable, Sendable {
     }
 
     fileprivate var privacyDisplaysOnline: Bool {
-        guard let source = authenticationDisplay?.id else { return false }
+        let mirrors = authenticationMirrors
+        guard !mirrors.isEmpty else { return false }
         return CGMainDisplayID() == virtualID && Self.onlineDisplays().map(Set.init) == expectedBefore && virtualMirrorsMatch &&
-            disabledIDs.allSatisfy { CGDisplayMirrorsDisplay($0) == source }
+            mirrors.allSatisfy { CGDisplayMirrorsDisplay($0.key) == $0.value }
     }
 
     @MainActor
     fileprivate func reconnectForAuthentication(mayReconnect: () -> Bool) async -> Bool {
-        guard localAuthentication == true, authenticationDisplay != nil, onlyVirtualOnline,
+        guard localAuthentication == true, !authenticationMirrors.isEmpty, onlyVirtualOnline,
               disabledIDs.isSubset(of: Set(Self.allDisplays())), mayReconnect() else { return false }
         // Re-enable the preconfigured mirrors without asking WindowServer to
         // change the arrangement of currently disabled outputs.
@@ -264,9 +311,25 @@ public struct BlackoutLayout: Codable, Sendable {
             }
         }
         guard CGCompleteDisplayConfiguration(transaction, .forSession) == .success else { return false }
-        for _ in 0..<30 {
+        var previousModes: [UInt32: OutputMode] = [:]
+        var settledSamples = 0
+        for _ in 0..<50 {
             guard mayReconnect() else { return false }
-            if privacyDisplaysOnline { return true }
+            // The black privacy windows already cover the mirrors. Wait for
+            // WindowServer to finish choosing the physical scanout modes before showing controls.
+            let modes = privacyDisplaysOnline ? disabledIDs.reduce(into: [UInt32: OutputMode]()) { modes, id in
+                let bounds = CGDisplayBounds(id)
+                if bounds.width > 1, bounds.height > 1 {
+                    modes[id] = OutputMode(bounds: bounds, id: CGDisplayCopyDisplayMode(id)?.ioDisplayModeID)
+                }
+            } : [:]
+            if modes.count == disabledIDs.count, modes == previousModes {
+                settledSamples += 1
+                if settledSamples == 3 { return true }
+            } else {
+                settledSamples = 0
+            }
+            previousModes = modes
             do { try await Task.sleep(for: .milliseconds(50)) }
             catch { return false }
         }
@@ -377,9 +440,10 @@ public struct BlackoutLayout: Codable, Sendable {
             }
         }
         // Keep the companion's virtual fallback until a physical output can show the lock screen.
-        let physicalOutputIsActive = attached.contains { _, id in
-            CGDisplayIsActive(id) != 0 || authenticationDisplay.map {
-                CGDisplayIsOnline(id) != 0 && CGDisplayMirrorsDisplay(id) == $0.id && CGDisplayIsActive($0.id) != 0
+        let mirrors = authenticationMirrors
+        let physicalOutputIsActive = attached.contains { saved, id in
+            CGDisplayIsActive(id) != 0 || mirrors[saved.id].map {
+                CGDisplayIsOnline(id) != 0 && CGDisplayMirrorsDisplay(id) == $0 && CGDisplayIsActive($0) != 0
             } == true
         }
         if replacements != nil && !physicalOutputIsActive { return false }
@@ -568,6 +632,7 @@ public final class PhysicalDisplayBlackout {
     private var process: Process?
     private var layout: BlackoutLayout?
     private var restoring = false
+    private var committingBlackout = false
     public private(set) var isActive = false
     public var isIsolated: Bool {
         let validTopology = if isPresentingAuthentication { layout?.privacyDisplaysOnline == true } else { layout?.onlyVirtualOnline == true }
@@ -587,7 +652,8 @@ public final class PhysicalDisplayBlackout {
             FileManager.default.fileExists(atPath: directory.appendingPathComponent("authentication-ready").path)
     }
     public func isAuthenticationDisplay(_ id: UInt32) -> Bool {
-        id == layout?.authenticationDisplay?.id || (isPresentingAuthentication && layout?.replacements?[id] != nil)
+        layout?.authenticationMirrors.values.contains(id) == true ||
+            (isPresentingAuthentication && layout?.replacements?[id] != nil)
     }
     public func reconnectForAuthentication() async throws {
         guard localAuthenticationRequested, !isPresentingAuthentication, isIsolated, let layout else {
@@ -723,7 +789,15 @@ public final class PhysicalDisplayBlackout {
             guard process === child, child.isRunning, mayCommit() else { throw RemoteError.message("Connection canceled.") }
             // Persist recovery intent before the atomic WindowServer commit.
             try Data().write(to: directory.appendingPathComponent("active"), options: .atomic)
-            try saved.disablePhysicalDisplays()
+            if saved.replacements != nil {
+                // Keep AppKit responsive to WindowServer's reconfiguration
+                // notifications while the countdown cover is still visible.
+                committingBlackout = true
+                defer { committingBlackout = false }
+                try await DisplayConfigurationQueue.perform { try saved.disablePhysicalDisplays() }
+            } else {
+                try saved.disablePhysicalDisplays()
+            }
             isActive = true
             if saved.replacements != nil {
                 try Data().write(to: directory.appendingPathComponent("committed"), options: .atomic)
@@ -771,6 +845,10 @@ public final class PhysicalDisplayBlackout {
 
     @discardableResult
     public func restore(showDesktop: Bool = false) async -> Bool {
+        while committingBlackout {
+            do { try await Task.sleep(for: .milliseconds(50)) }
+            catch { return false }
+        }
         if restoring {
             while restoring {
                 do { try await Task.sleep(for: .milliseconds(50)) }

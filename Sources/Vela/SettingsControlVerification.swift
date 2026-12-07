@@ -5,6 +5,7 @@ import VelaLocalization
 private final class SwitchActionProbe: NSObject {
     var actions = 0
     @objc func changed(_ sender: NSSwitch) { actions += 1 }
+    @objc func clicked(_ sender: NSButton) { actions += 1 }
 }
 
 /// Isolated UI checks: no visible windows, hotkeys, power assertions, or remote services.
@@ -131,4 +132,42 @@ func verifySettingsControls() {
         }
     }
     print("PASS: five-second countdown, physical Escape cancellation, and transparent-to-black background")
+    let originalDisplays = [
+        NSRect(x: -2560, y: 0, width: 2560, height: 1440),
+        NSRect(x: 0, y: 0, width: 2056, height: 1329),
+        NSRect(x: 6672, y: 0, width: 1920, height: 1080)
+    ]
+    let beforeMirror = BlackoutCountdown.transitionCoverFrame(originalDisplays)
+    let mirroredSource = NSRect(x: 4616, y: 0, width: 1920, height: 1080)
+    precondition(beforeMirror.contains(mirroredSource))
+    let physical = BlackoutCountdown.transitionCoverFrame(Array(originalDisplays.prefix(2)))
+    let beforeInsertion = BlackoutCountdown.displayInsertionCoverFrame(
+        desktop: beforeMirror, physical: physical,
+        displaySize: NSSize(width: 1920, height: 1080), primaryTop: 1329)
+    precondition(beforeInsertion.contains(originalDisplays[0].offsetBy(dx: -1920, dy: 0)))
+    precondition(beforeInsertion.contains(beforeMirror) && beforeInsertion.maxX == beforeMirror.maxX)
+    let afterDisconnect = BlackoutCountdown.transitionCoverFrame(
+        [NSRect(x: 2056, y: -260, width: 1920, height: 1080)], retaining: beforeMirror)
+    precondition(afterDisconnect.contains(beforeMirror) && afterDisconnect.minY == -260)
+    print("PASS: the blackout transition cover spans virtual-display insertion and mirroring")
+
+    let privacyPanel = BlackoutPrivacyScreen.Panel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                                                   styleMask: [.borderless], backing: .buffered, defer: false)
+    privacyPanel.isReleasedWhenClosed = false
+    defer { privacyPanel.close() }
+    let unlock = NSButton(title: "Unlock", target: probe, action: #selector(SwitchActionProbe.clicked(_:)))
+    privacyPanel.contentView?.addSubview(unlock)
+    privacyPanel.unlockButton = unlock
+    let returnKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: privacyPanel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+        isARepeat: false, keyCode: 36)!
+    let actionsBeforePrivacy = probe.actions
+    privacyPanel.setUnlockReady(false)
+    precondition(!privacyPanel.performKeyEquivalent(with: returnKey) && probe.actions == actionsBeforePrivacy)
+    privacyPanel.setUnlockReady(true)
+    precondition(privacyPanel.defaultButtonCell === unlock.cell && privacyPanel.firstResponder === unlock)
+    precondition(privacyPanel.performKeyEquivalent(with: returnKey) && probe.actions == actionsBeforePrivacy + 1)
+    privacyPanel.setUnlockReady(false)
+    precondition(!privacyPanel.performKeyEquivalent(with: returnKey) && probe.actions == actionsBeforePrivacy + 1)
+    print("PASS: Return activates the focused privacy-screen default button only while it is ready")
 }

@@ -80,6 +80,8 @@ codesign --verify --deep --strict dist/Vela.app
 plutil -lint dist/Vela.app/Contents/Info.plist
 ```
 
+For local display-recovery trial builds, use a distinct build number and output directory so logs can be tied to the binary under test. Verify the signature and bundle metadata for Vela and its embedded controller. Check the running app's build number and path before attributing a report to a new build.
+
 Do not run `scripts/verify-lid-live.sh`, lockscreen probes, or blackout probes as routine tests. They request administrator approval, change real power/display state, or inject input. Use them only when those real-device actions are within the user's requested work, and preserve recovery behavior.
 
 ## Behavioral constraints
@@ -93,6 +95,18 @@ Do not run `scripts/verify-lid-live.sh`, lockscreen probes, or blackout probes a
 - Do not add remote helpers or persistent privileged daemons to replace the app-owned host or temporary recovery monitors without an explicit requirement.
 - Keep secrets, passwords, keys, private screen data, and full process command lines out of logs and fixtures.
 - Preserve bundled third-party dependency notices. Preserve all existing companion shapes, eye poses, expression playlists, and timing data. Requests to remove character branding or descriptive references must not change artwork or animation. Run `scripts/check-companion.py` to detect unintended asset changes. Preserve the asset provenance and upstream usage restrictions in the third-party notices.
+
+## Physical display blackout and recovery
+
+- Capture the original physical display modes, mirroring, primary display, and arrangement before creating virtual displays. Recheck the display identities, modes, mirroring, and primary display before committing blackout. WindowServer can shift display origins while it inserts temporary virtual displays. Use the original saved origins when restoring the layout.
+- Keep an opaque black cover from the end of the countdown until the physical outputs are confirmed offline. Before creating each temporary display, expand the cover to include the positions the physical screens may move to during insertion. Maintain coverage across mirror and primary-display changes. Use a transition cover during privacy-screen reconnect too, and show authentication controls only once the privacy windows cover the restored outputs and the reported topology and modes have stabilized.
+- Run the companion blackout's display configuration commits on the serial display queue so AppKit can update the cover during reconfiguration. Keep restoration serialized with an in-flight blackout commit. A synthetic mirror commit blocked the main run loop for about 400 milliseconds, exceeding the WindowServer synchronization timeout observed in a dual-display report.
+- Use one dedicated, shared HiDPI source for the Vela Privacy Screen. Select its backing mode within the existing virtual-display budget, and mirror the physical outputs to it while they are still online. Verify the effective mirror group after the commit and again on reconnect. WindowServer on the reported macOS 27.2.1 setup merged distinct mirror groups despite returning success. Separate commits established distinct groups, but synthetic reconnect tests showed that enabling outputs could lose those groups. On the same Mac, `CGAcquireDisplayFadeReservation` returned `kCGErrorNotImplemented` (1006) with both physical displays online and with only virtual displays online.
+- Keep the shared privacy source out of the remote display picker and capture selection. The privacy screen uses macOS device-owner authentication. If Vela cannot safely present it, fall back to the macOS lock screen. On successful authentication, restore each physical display's saved mode and layout.
+- Restore physical output enablement separately from arrangement and mode changes. Keep a usable output until it is safe to retire the virtual fallback. The app and watchdog share a single lock request per protected recovery. Once the user unlocks, retries may arrange already visible outputs and must wait for a protected session before enabling another output.
+- After restoring a local macOS lock screen, hold a separate display-idle assertion for up to 15 seconds. Release it early on unlock, console departure, suspension, or shutdown. Keep the system's authentication and subsequent idle policy in control. `loginwindow` can start its short idle timer while the physical displays are still reconnecting.
+- Diagnose reports by correlating Vela's session events and watchdog result with WindowServer display transactions, `loginwindow` lock and idle events, and `powerd` display state. Use specific stage names and raw error codes in diagnostics. Confirm the resulting topology and visible output separately from the transaction status.
+- For live acceptance, follow [TESTING.txt](TESTING.txt) with the built-in display as primary and an external display arranged to its left. Exercise both recovery modes, check for flashes and soft frames, verify that the lock screen stays visible for at least 10 seconds without input, and confirm that each display returns to its original mode and position. Record synthetic and automated results as such and require live dual-display evidence for visual acceptance. See the [shared HiDPI recovery record](Design/vela-shared-hidpi-privacy-screen-2026-12-07.md) for the reproduced failure and the remaining live check.
 
 ## Documentation and evidence
 

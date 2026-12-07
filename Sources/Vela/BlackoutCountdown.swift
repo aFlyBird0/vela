@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import QuartzCore
 import RemoteCore
 import VelaLocalization
 
@@ -134,7 +135,18 @@ final class BlackoutCountdownView: NSView {
 
 @MainActor
 final class BlackoutCountdown {
+    private final class TransitionCover: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+            // The cover must span the old and new screen positions during reconfiguration.
+            frameRect
+        }
+    }
+
     private var windows: [(displayID: UInt32, panel: NSPanel)] = []
+    private var transitionCover: TransitionCover?
     private var timer: Timer?
     private var screenObserver: NSObjectProtocol?
     private var tap: CFMachPort?
@@ -207,7 +219,7 @@ final class BlackoutCountdown {
 
     private func update() {
         let elapsed = ProcessInfo.processInfo.systemUptime - began
-        if cancelled || monitoringFailed {
+        if (cancelled || monitoringFailed) && transitionCover == nil {
             dismissWindows()
             return
         }
@@ -221,6 +233,10 @@ final class BlackoutCountdown {
             if let frame = frames[displayID], panel.frame != frame { panel.setFrame(frame, display: true) }
             (panel.contentView as? BlackoutCountdownView)?.elapsed = min(elapsed, BlackoutCountdownFrame.duration)
         }
+        if let transitionCover {
+            let frame = Self.transitionCoverFrame(Array(frames.values), retaining: transitionCover.frame)
+            if frame != transitionCover.frame { transitionCover.setFrame(frame, display: true) }
+        }
     }
 
     func waitForCompletion() async throws {
@@ -232,11 +248,86 @@ final class BlackoutCountdown {
             }
             if ProcessInfo.processInfo.systemUptime - began >= BlackoutCountdownFrame.duration {
                 update()
-                for (_, panel) in windows { panel.displayIfNeeded() }
+                for (_, panel) in windows {
+                    panel.backgroundColor = .black
+                    panel.isOpaque = true
+                    panel.displayIfNeeded()
+                }
+                CATransaction.flush()
                 return
             }
             try await Task.sleep(for: .milliseconds(20))
         }
+    }
+
+    static func transitionCoverFrame(_ screenFrames: [NSRect], retaining previous: NSRect = .null) -> NSRect {
+        screenFrames.reduce(previous) { $0.union($1) }
+    }
+
+    static func displayInsertionCoverFrame(desktop: NSRect, physical: NSRect, displaySize: NSSize,
+                                           primaryTop: CGFloat) -> NSRect {
+        // WindowServer can insert a new virtual display to either side of the
+        // primary display before Vela has a chance to place it.
+        let padded = physical.insetBy(dx: -displaySize.width, dy: 0)
+        let displayRow = NSRect(x: padded.minX, y: primaryTop - displaySize.height,
+                                width: padded.width, height: displaySize.height)
+        return desktop.union(padded).union(displayRow)
+    }
+
+    func prepareDisplayTransition(for configuration: VirtualDisplayConfiguration?) async throws {
+        let size = configuration.map { NSSize(width: $0.logicalWidth, height: $0.logicalHeight) }
+        try coverDisplayTransition(preparing: size)
+        // Give WindowServer time to present the expanded cover before creating
+        // a display changes the arrangement.
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
+    func coverDisplayTransition(retaining previous: NSRect = .null, preparing displaySize: NSSize? = nil) throws {
+        try Task.checkCancellation()
+        let screens = NSScreen.screens
+        let desktop = Self.transitionCoverFrame(screens.map(\.frame))
+        let error = RemoteError.message("The display layout changed. Try connecting again.")
+        guard !desktop.isNull, !desktop.isEmpty, let primary = screens.first else { throw error }
+        let physical = Self.transitionCoverFrame(screens.compactMap { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  windows.contains(where: { $0.displayID == id.uint32Value }) else { return nil }
+            return screen.frame
+        })
+        let upcoming = displaySize.map {
+            Self.displayInsertionCoverFrame(desktop: desktop, physical: physical.isNull ? desktop : physical,
+                                            displaySize: $0, primaryTop: primary.frame.maxY)
+        } ?? desktop
+        let frame = upcoming.union(previous).union(transitionCover?.frame ?? .null)
+        let panel = transitionCover ?? makeTransitionCover(frame: frame)
+        panel.setFrame(frame, display: true)
+        transitionCover = panel
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+        CATransaction.flush()
+        guard panel.isVisible, panel.frame.contains(frame) else { throw error }
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.update() }
+            }
+        }
+    }
+
+    private func makeTransitionCover(frame: NSRect) -> TransitionCover {
+        let panel = TransitionCover(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        panel.backgroundColor = .black
+        panel.isOpaque = true
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = true
+        panel.animationBehavior = .none
+        panel.title = L("Display blackout countdown")
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        return panel
     }
 
     private func dismissWindows() {
@@ -246,6 +337,8 @@ final class BlackoutCountdown {
         timer = nil
         for (_, panel) in windows { panel.close() }
         windows.removeAll()
+        transitionCover?.close()
+        transitionCover = nil
     }
 
     func stop() {

@@ -9,6 +9,16 @@ import CoreVideo
 @testable import RemoteServer
 
 final class RemoteServerTests: XCTestCase {
+    func testRestoredLockScreenGetsOnlyABoundedLocalDisplayGracePeriod() {
+        let locked = DesktopSessionSnapshot(available: true, onConsole: true, loginDone: true, locked: true)
+        XCTAssertEqual(RemoteHostService.lockScreenDisplayGrace(locked, suspended: false), 15)
+        XCTAssertNil(RemoteHostService.lockScreenDisplayGrace(locked, suspended: true))
+        let unlocked = DesktopSessionSnapshot(available: true, onConsole: true, loginDone: true, locked: false)
+        XCTAssertNil(RemoteHostService.lockScreenDisplayGrace(unlocked, suspended: false))
+        let detached = DesktopSessionSnapshot(available: true, onConsole: false, loginDone: true, locked: true)
+        XCTAssertNil(RemoteHostService.lockScreenDisplayGrace(detached, suspended: false))
+    }
+
     func testCompanionLockRecoveryRequiresAProtectedSession() {
         XCTAssertFalse(BlackoutLayout.companionLockAllowsRestore(
             .init(available: true, onConsole: true, loginDone: true, locked: false)))
@@ -97,6 +107,37 @@ final class RemoteServerTests: XCTestCase {
         let ultraWide = PhysicalDisplaySnapshot.replacementMode(width: 5120, height: 1440, pixelWidth: 5120, pixelHeight: 1440)
         XCTAssertEqual(ultraWide, .init(width: 3840, height: 1080, hiDPI: false))
         for mode in [retina, fiveK, portrait, ultraWide] { try mode.validate() }
+    }
+
+    func testPrivacyDisplayModesPreserveLogicalSizeWithinTheHiDPIBudget() throws {
+        let cases = [
+            (1920, 1080, 3840, 2160),
+            (2056, 1329, 3582, 2314),
+            (2560, 1440, 3840, 2160),
+            (1080, 1920, 2160, 3840),
+            (5120, 1440, 3840, 1080),
+            (640, 480, 1280, 960)
+        ]
+        for (width, height, backingWidth, backingHeight) in cases {
+            let mode = PhysicalDisplaySnapshot.privacyMode(width: width, height: height)
+            XCTAssertEqual(mode, .init(width: backingWidth, height: backingHeight, hiDPI: true))
+            try mode.validate()
+        }
+    }
+
+    func testBlackoutRecoveryReadsSharedAndPerDisplayPrivacySources() throws {
+        let source = """
+        {"id":9,"vendor":1,"model":2,"serial":3,"x":0,"y":0,"width":1920,"height":1080,
+         "pixelWidth":1920,"pixelHeight":1080,"modeID":4,"mirror":0}
+        """
+        let prefix = """
+        {"owner":123,"virtualID":3,"displays":[],"replacements":[1,3,2,4],"localAuthentication":true,
+        """
+        let shared = Data((prefix + "\"authenticationDisplay\":" + source + "}").utf8)
+        let perDisplay = Data((prefix + "\"authenticationDisplays\":[1," + source + ",2," +
+            source.replacingOccurrences(of: "\"id\":9", with: "\"id\":10") + "]}").utf8)
+        XCTAssertEqual(try JSONDecoder().decode(BlackoutLayout.self, from: shared).authenticationMirrors, [1: 9, 2: 9])
+        XCTAssertEqual(try JSONDecoder().decode(BlackoutLayout.self, from: perDisplay).authenticationMirrors, [1: 9, 2: 10])
     }
 
     func testBlackoutRecoveryReadsRecordsFromBeforeCompanionBlackout() throws {

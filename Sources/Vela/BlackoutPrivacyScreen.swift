@@ -8,18 +8,26 @@ import VelaLocalization
 
 @MainActor
 final class BlackoutPrivacyScreen: NSObject {
-    private final class Panel: NSPanel {
+    final class Panel: NSPanel {
         var controls: NSStackView?
+        var unlockButton: NSButton?
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
+
+        func setUnlockReady(_ ready: Bool) {
+            guard let unlockButton else { return }
+            unlockButton.isEnabled = ready
+            defaultButtonCell = ready ? unlockButton.cell as? NSButtonCell : nil
+            if ready { makeFirstResponder(unlockButton) }
+        }
     }
 
     private var presentation: (displayID: UInt32, panel: Panel)?
-    private var buttons: [NSButton] = []
     private var messages: [NSTextField] = []
     private var screenObserver: NSObjectProtocol?
     private var right: LARight?
     private var closed = false
+    private let originalScreenFrame = BlackoutCountdown.transitionCoverFrame(NSScreen.screens.map(\.frame))
     private let restore: (Bool, String?) async -> Bool
 
     init(restore: @escaping (Bool, String?) async -> Bool) {
@@ -60,8 +68,11 @@ final class BlackoutPrivacyScreen: NSObject {
             if !closed { _ = await restore(false, "privacy-window-unavailable") }
             return
         }
+        let transition = BlackoutCountdown()
+        defer { transition.stop() }
         var failure = "display-reconnect"
         do {
+            try transition.coverDisplayTransition(retaining: originalScreenFrame)
             try await reconnect()
             guard !closed else { return }
             failure = "privacy-window-unavailable"
@@ -79,7 +90,7 @@ final class BlackoutPrivacyScreen: NSObject {
             try await Task.sleep(for: .milliseconds(100))
             guard !closed else { return }
             try didPresent()
-            buttons.forEach { $0.isEnabled = true }
+            panel.setUnlockReady(true)
         } catch {
             guard !closed else { return }
             _ = await restore(false, failure)
@@ -124,10 +135,9 @@ final class BlackoutPrivacyScreen: NSObject {
         button.bezelStyle = .rounded
         button.controlSize = .large
         button.isEnabled = false
-        button.keyEquivalent = "\r"
+        panel.unlockButton = button
         let message = NSTextField(labelWithString: "")
         message.textColor = .secondaryLabelColor
-        buttons.append(button)
         messages.append(message)
         let stack = NSStackView(views: [icon, heading, hint, button, message])
         stack.orientation = .vertical
@@ -144,10 +154,10 @@ final class BlackoutPrivacyScreen: NSObject {
     }
 
     @objc private func unlock(_ sender: NSButton) {
-        guard right == nil, let panel = sender.window as? Panel else { return }
+        guard !closed, right == nil, sender.isEnabled, let panel = sender.window as? Panel else { return }
         let authorization = LARight()
         right = authorization
-        buttons.forEach { $0.isEnabled = false }
+        panel.setUnlockReady(false)
         messages.forEach { $0.stringValue = "" }
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
@@ -163,7 +173,7 @@ final class BlackoutPrivacyScreen: NSObject {
             guard !closed, right === authorization else { return }
             right = nil
             messages.forEach { $0.stringValue = L("Displays are still protected. Try again.") }
-            buttons.forEach { $0.isEnabled = true }
+            panel.setUnlockReady(true)
         }
     }
 
@@ -179,7 +189,6 @@ final class BlackoutPrivacyScreen: NSObject {
         screenObserver = nil
         presentation?.panel.close()
         presentation = nil
-        buttons.removeAll()
         messages.removeAll()
         right = nil
     }

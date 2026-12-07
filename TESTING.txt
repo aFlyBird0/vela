@@ -120,6 +120,10 @@ Intrusive live tests are not routine validation:
   Verify the background begins transparent and reaches solid black at five seconds.
   Replacement virtual displays must appear after the digits finish. The black
   cover must stay on each original screen through preparation without a desktop flash.
+  With Vela Privacy Screen selected and the external display arranged to the
+  left of the built-in main display, verify there is no wallpaper frame between
+  the end of the countdown and physical output disconnect, including when
+  WindowServer shifts the external display to make room for a temporary display.
   Verify local input cannot trigger restoration while preparing displays. After
   physical displays disconnect, the active state must allow local input to restore
   them immediately.
@@ -132,7 +136,10 @@ Intrusive live tests are not routine validation:
   normal exit and recovery from app termination on a test desktop.
   In Settings → Awake, select Show macOS lock screen. Trigger local recovery
   and verify the system lock screen appears on the restored physical displays
-  before any unlocked desktop content. Verify the system unlocks normally.
+  before any unlocked desktop content. Wait at least 10 seconds without input
+  and verify the lock screen remains visible. Then unlock normally and verify
+  the temporary display assertion is released. Repeat without unlocking and
+  verify the system can idle the displays after the assertion times out.
   Select Show Vela Privacy Screen and repeat with remote access on and off.
   Verify all physical displays show the privacy screen, including a previously
   mirrored display, before any desktop content. Leave the displays disconnected
@@ -140,9 +147,18 @@ Intrusive live tests are not routine validation:
   privacy screen is absent from the remote display picker. Verify local recovery opens the
   Vela prompt with the macOS session still unlocked. While the prompt is visible,
   verify remote video still targets a virtual display and remote input stops.
+  Use physical displays with different sizes or pixel densities. Verify each
+  shows the shared HiDPI privacy screen after its display mode settles, then
+  returns to its own original mode after authentication.
+  Repeat with an external display to the left of the built-in main display.
+  If WindowServer shifts its origin while adding the HiDPI sources, verify
+  blackout still commits and authentication restores the original arrangement.
   Cancel authentication, retry with Touch ID and the Mac password, and verify
   the original layout returns after successful authentication. On a test
   desktop, check the watchdog's macOS lock fallback after app termination.
+  After the Vela Privacy Screen appears, press Return without clicking first.
+  Verify macOS authentication opens once. Cancel it and press Return again
+  to verify focus returns to Unlock Physical Displays.
 - --remote-session-probe / --remote-web-probe may require real capture/input access.
   Historical detach/lock-first prototypes can switch sessions and require local login.
 - --remote-display-watchdog is an internal temporary recovery process, not a normal

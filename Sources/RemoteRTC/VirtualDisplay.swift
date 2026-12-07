@@ -36,32 +36,14 @@ public final class VirtualDisplay {
     public func prepare(mayConfigure: () -> Bool = { true }) async throws {
         for _ in 0..<40 {
             guard handle != nil, mayConfigure() else { throw RemoteError.message("Virtual display creation canceled.") }
-            let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
-            let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []
-            if let mode = modes.first(where: {
-                $0.pixelWidth == configuration.width && $0.pixelHeight == configuration.height &&
-                $0.width == configuration.logicalWidth && $0.height == configuration.logicalHeight
+            let target = id
+            let serial = serialNumber
+            let requestedMode = configuration
+            if try await DisplayConfigurationQueue.perform({
+                try Self.configureMode(requestedMode, displayID: target, serial: serial)
             }) {
-                var transaction: CGDisplayConfigRef?
-                guard CGBeginDisplayConfiguration(&transaction) == .success, let transaction else {
-                    throw RemoteError.message("Unable to begin virtual display configuration.")
-                }
-                var ids = [CGDirectDisplayID](repeating: 0, count: 32)
-                var count: UInt32 = 0
-                guard CGGetActiveDisplayList(32, &ids, &count) == .success else {
-                    CGCancelDisplayConfiguration(transaction); throw RemoteError.message("Unable to read the existing display layout.")
-                }
-                let right = ids.prefix(Int(count)).filter { $0 != id }.map { CGDisplayBounds($0).maxX }.max() ?? 0
-                guard CGConfigureDisplayWithDisplayMode(transaction, id, mode, nil) == .success,
-                      CGConfigureDisplayMirrorOfDisplay(transaction, id, kCGNullDirectDisplay) == .success,
-                      CGConfigureDisplayOrigin(transaction, id, Int32(right), 0) == .success else {
-                    CGCancelDisplayConfiguration(transaction); throw RemoteError.message("Unable to configure virtual display resolution or position.")
-                }
-                guard CGCompleteDisplayConfiguration(transaction, .forSession) == .success else {
-                    throw RemoteError.message("The system rejected the virtual display configuration.")
-                }
                 for _ in 0..<20 {
-                    guard handle != nil else { throw RemoteError.message("Virtual display creation canceled.") }
+                    guard handle != nil, mayConfigure() else { throw RemoteError.message("Virtual display creation canceled.") }
                     let actual = CGDisplayCopyDisplayMode(id)
                     let bounds = CGDisplayBounds(id)
                     if actual?.pixelWidth == configuration.width && actual?.pixelHeight == configuration.height &&
@@ -73,6 +55,38 @@ public final class VirtualDisplay {
             try await Task.sleep(for: .milliseconds(50))
         }
         throw RemoteError.message("The system did not provide the requested virtual display mode.")
+    }
+
+    nonisolated private static func configureMode(_ requested: VirtualDisplayConfiguration, displayID: UInt32,
+                                                 serial: UInt32) throws -> Bool {
+        guard CGDisplaySerialNumber(displayID) == serial else { return false }
+        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+        let modes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode] ?? []
+        guard let mode = modes.first(where: {
+            $0.pixelWidth == requested.width && $0.pixelHeight == requested.height &&
+            $0.width == requested.logicalWidth && $0.height == requested.logicalHeight
+        }) else { return false }
+        var transaction: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&transaction) == .success, let transaction else {
+            throw RemoteError.message("Unable to begin virtual display configuration.")
+        }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(32, &ids, &count) == .success else {
+            CGCancelDisplayConfiguration(transaction)
+            throw RemoteError.message("Unable to read the existing display layout.")
+        }
+        let right = ids.prefix(Int(count)).filter { $0 != displayID }.map { CGDisplayBounds($0).maxX }.max() ?? 0
+        guard CGConfigureDisplayWithDisplayMode(transaction, displayID, mode, nil) == .success,
+              CGConfigureDisplayMirrorOfDisplay(transaction, displayID, kCGNullDirectDisplay) == .success,
+              CGConfigureDisplayOrigin(transaction, displayID, Int32(right), 0) == .success else {
+            CGCancelDisplayConfiguration(transaction)
+            throw RemoteError.message("Unable to configure virtual display resolution or position.")
+        }
+        guard CGCompleteDisplayConfiguration(transaction, .forSession) == .success else {
+            throw RemoteError.message("The system rejected the virtual display configuration.")
+        }
+        return true
     }
 
     public func close() {
