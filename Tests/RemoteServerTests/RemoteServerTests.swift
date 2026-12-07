@@ -20,6 +20,28 @@ final class RemoteServerTests: XCTestCase {
             .init(available: false, onConsole: false, loginDone: false, locked: true)))
     }
 
+    func testUnlockedRecoveryCanArrangeVisibleOutputsButCannotEnableAnotherOutput() {
+        let unlocked = DesktopSessionSnapshot(available: true, onConsole: true, loginDone: true, locked: false)
+        XCTAssertFalse(BlackoutLayout.companionRecoveryAllowsRestore(
+            unlocked, hasOfflineOutputs: false, visibleLayoutOnly: false))
+        XCTAssertTrue(BlackoutLayout.companionRecoveryAllowsRestore(
+            unlocked, hasOfflineOutputs: false, visibleLayoutOnly: true))
+        XCTAssertFalse(BlackoutLayout.companionRecoveryAllowsRestore(
+            unlocked, hasOfflineOutputs: true, visibleLayoutOnly: true))
+        let locked = DesktopSessionSnapshot(available: true, onConsole: true, loginDone: true, locked: true)
+        XCTAssertTrue(BlackoutLayout.companionRecoveryAllowsRestore(
+            locked, hasOfflineOutputs: true, visibleLayoutOnly: false))
+    }
+
+    func testWatchdogAndHostCanClaimOnlyOneLockRequestPerRecovery() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        XCTAssertTrue(BlackoutLayout.claimSystemLockRequest(in: directory))
+        XCTAssertFalse(BlackoutLayout.claimSystemLockRequest(in: directory))
+    }
+
     func testCompanionPrivacyRecoveryRequiresVerificationOrSystemLock() throws {
         func layout(lock: Bool, authentication: Bool) throws -> BlackoutLayout {
             let data = Data("""

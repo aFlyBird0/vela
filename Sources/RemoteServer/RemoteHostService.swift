@@ -21,6 +21,7 @@ public final class RemoteHostService {
     private let capture = DesktopCapture()
     private let blackout: PhysicalDisplayBlackout
     private var companionDisplays: [UInt32: VirtualDisplay] = [:]
+    private var companionAuthenticationDisplay: VirtualDisplay?
     private var companionDisplayAssertion: IOPMAssertionID?
     private var companionBlackoutStarting = false
     private var companionDisplayRecovery: Task<Void, Never>?
@@ -600,7 +601,9 @@ public final class RemoteHostService {
     }
     private func releasePower() { if let powerAssertion { IOPMAssertionRelease(powerAssertion) }; powerAssertion = nil }
 
-    public func beginCompanionBlackout(lockBeforeRestore: Bool = false, localAuthentication: Bool = false) async throws {
+    public func beginCompanionBlackout(lockBeforeRestore: Bool = false,
+                                       preparePrivacyScreen: ((UInt32) async throws -> Void)? = nil) async throws {
+        let localAuthentication = preparePrivacyScreen != nil
         guard PhysicalDisplayBlackout.isAvailable, VirtualDisplay.isAvailable else {
             throw RemoteError.message("This system does not support disabling physical displays.")
         }
@@ -643,6 +646,12 @@ public final class RemoteHostService {
                 try await display.prepare(mayConfigure: mayCommit)
                 replacements[id] = display
             }
+            if let preparePrivacyScreen {
+                let display = try VirtualDisplay(configuration: .init(width: 1920, height: 1080, hiDPI: false))
+                companionAuthenticationDisplay = display
+                try await display.prepare(mayConfigure: mayCommit)
+                try await preparePrivacyScreen(display.id)
+            }
             var assertion = IOPMAssertionID(0)
             guard IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn), "Vela: virtual-only desktop" as CFString,
@@ -655,6 +664,7 @@ public final class RemoteHostService {
             capture.beginSessionTransition()
             try await blackout.begin(snapshot: snapshot, replacements: replacements.mapValues(\.id),
                                      lockBeforeRestore: lockBeforeRestore, localAuthentication: localAuthentication,
+                                     authenticationDisplayID: companionAuthenticationDisplay?.id,
                                      mayCommit: mayCommit)
         } catch {
             if blackout.isActive {
@@ -662,6 +672,8 @@ public final class RemoteHostService {
                 onCompanionBlackoutChange?(true)
             } else {
                 for display in replacements.values { display.close() }
+                companionAuthenticationDisplay?.close()
+                companionAuthenticationDisplay = nil
                 if closeRemoteDisplayAfterCompanionBlackout { closeRemoteVirtualDisplay() }
                 releaseCompanionDisplayAssertion()
             }
@@ -696,12 +708,12 @@ public final class RemoteHostService {
         needsCaptureRebuild = true
     }
 
-    public func reconnectCompanionAuthenticationDisplays(fade: BlackoutDisplayFade) async throws -> Set<UInt32> {
+    public func reconnectCompanionAuthenticationDisplays() async throws {
         guard companionBlackoutActive, companionDisplayRecovery == nil, !suspended else {
             throw RemoteError.message("The physical display privacy screen could not be opened.")
         }
         input.enabled = false
-        return try await blackout.reconnectForAuthentication(fade: fade)
+        try await blackout.reconnectForAuthentication()
     }
 
     public var companionAuthenticationDisplaysReady: Bool {
@@ -751,7 +763,7 @@ public final class RemoteHostService {
             let candidates = [physical, selection, CGMainDisplayID()].compactMap { $0 }
                 + DesktopCapture.displayMetadata().map(\.id)
             let target = candidates.first {
-                $0 != retiringRemote && $0 != privacyDisplay?.id &&
+                $0 != retiringRemote && $0 != privacyDisplay?.id && $0 != companionAuthenticationDisplay?.id &&
                     CGDisplayIsOnline($0) != 0 && CGDisplayIsActive($0) != 0
             } ?? CGMainDisplayID()
             if DesktopSessionSnapshot.current().locked { lockDisplayIdentity = DesktopDisplayIdentity(displayID: CGMainDisplayID()) }
@@ -760,6 +772,8 @@ public final class RemoteHostService {
         }
         for display in companionDisplays.values { display.close() }
         companionDisplays.removeAll()
+        companionAuthenticationDisplay?.close()
+        companionAuthenticationDisplay = nil
         if closeRemoteDisplayAfterCompanionBlackout { closeRemoteVirtualDisplay() }
         releaseCompanionDisplayAssertion()
         onCompanionBlackoutChange?(false)
@@ -1496,7 +1510,7 @@ public final class RemoteHostService {
     private func currentDisplays() -> [RemoteDisplay] {
         guard !companionBlackoutActive || blackout.isIsolated else { return [] }
         return describeDisplays(DesktopCapture.displayMetadata().filter {
-            if blackout.isAuthenticationDisplay($0.id) { return false }
+            if $0.id == companionAuthenticationDisplay?.id || blackout.isAuthenticationDisplay($0.id) { return false }
             return privateOwner != nil ? $0.id == privacyDisplay?.id : $0.id != privacyDisplay?.id
         })
     }

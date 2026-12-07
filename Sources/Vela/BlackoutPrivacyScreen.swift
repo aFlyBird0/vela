@@ -9,11 +9,12 @@ import VelaLocalization
 @MainActor
 final class BlackoutPrivacyScreen: NSObject {
     private final class Panel: NSPanel {
+        var controls: NSStackView?
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
     }
 
-    private var panels: [UInt32: Panel] = [:]
+    private var presentation: (displayID: UInt32, panel: Panel)?
     private var buttons: [NSButton] = []
     private var messages: [NSTextField] = []
     private var screenObserver: NSObjectProtocol?
@@ -29,53 +30,56 @@ final class BlackoutPrivacyScreen: NSObject {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
     }
 
-    func show(reconnect: (BlackoutDisplayFade) async throws -> Set<UInt32>, displaysReady: () -> Bool,
-              didPresent: () throws -> Void) async {
-        guard let fade = await BlackoutDisplayFade.begin() else {
-            if !closed { _ = await restore(false, "fade-unavailable") }
+    func prepare(on displayID: UInt32) async throws {
+        for _ in 0..<50 {
+            guard !closed else { throw CancellationError() }
+            if let screen = Self.currentScreens()[displayID] {
+                let panel = makePanel(screen: screen)
+                panel.controls?.isHidden = true
+                presentation = (displayID, panel)
+                panel.orderFrontRegardless()
+                panel.displayIfNeeded()
+                screenObserver = NotificationCenter.default.addObserver(
+                    forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.screenParametersChanged() }
+                }
+                CATransaction.flush()
+                try await Task.sleep(for: .milliseconds(100))
+                guard !closed, panel.isVisible, Self.currentScreens()[displayID]?.frame == panel.frame else { break }
+                return
+            }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        throw RemoteError.message("The physical display privacy screen could not be opened.")
+    }
+
+    func show(reconnect: () async throws -> Void, didPresent: () throws -> Void) async {
+        guard !closed, let (id, panel) = presentation, panel.controls?.isHidden == true,
+              panel.isVisible, Self.currentScreens()[id]?.frame == panel.frame else {
+            if !closed { _ = await restore(false, "privacy-window-unavailable") }
             return
         }
-        defer { fade.release() }
         var failure = "display-reconnect"
         do {
+            try await reconnect()
             guard !closed else { return }
-            let ids = try await reconnect(fade)
-            failure = "privacy-windows-unavailable"
-            for _ in 0..<75 {
-                guard !closed else { return }
-                let screens = Self.currentScreens()
-                for id in ids.sorted() {
-                    guard let screen = screens[id] else { continue }
-                    if let panel = panels[id] {
-                        if panel.frame != screen.frame { panel.setFrame(screen.frame, display: true) }
-                    } else {
-                        let panel = makePanel(screen: screen)
-                        panels[id] = panel
-                        panel.orderFrontRegardless()
-                        panel.displayIfNeeded()
-                    }
-                }
-                if displaysReady(), ids.allSatisfy({ screens[$0] != nil }),
-                   let focusID = ids.sorted().first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? ids.min() {
-                    NSApp.activate()
-                    panels[focusID]?.makeKeyAndOrderFront(nil)
-                    let bounds = CGDisplayBounds(focusID)
-                    CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
-                    screenObserver = NotificationCenter.default.addObserver(
-                        forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-                    ) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.screenParametersChanged() }
-                    }
-                    CATransaction.flush()
-                    try await Task.sleep(for: .milliseconds(100))
-                    guard !closed else { return }
-                    try didPresent()
-                    buttons.forEach { $0.isEnabled = true }
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(40))
+            failure = "privacy-window-unavailable"
+            guard let screen = Self.currentScreens()[id] else {
+                throw RemoteError.message("The physical display privacy screen could not be opened.")
             }
-            throw RemoteError.message("The physical display privacy screen could not be opened.")
+            panel.setFrame(screen.frame, display: true)
+            panel.controls?.isHidden = false
+            NSApp.activate()
+            panel.makeKeyAndOrderFront(nil)
+            panel.displayIfNeeded()
+            let bounds = CGDisplayBounds(id)
+            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
+            CATransaction.flush()
+            try await Task.sleep(for: .milliseconds(100))
+            guard !closed else { return }
+            try didPresent()
+            buttons.forEach { $0.isEnabled = true }
         } catch {
             guard !closed else { return }
             _ = await restore(false, failure)
@@ -106,6 +110,8 @@ final class BlackoutPrivacyScreen: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.title = L("Vela Privacy Screen")
         let content = NSView()
+        content.wantsLayer = true
+        content.layer?.backgroundColor = NSColor.black.cgColor
         panel.contentView = content
         let icon = NSImageView(image: NSImage(systemSymbolName: "lock.shield", accessibilityDescription: nil) ?? NSImage())
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 48, weight: .light)
@@ -129,6 +135,7 @@ final class BlackoutPrivacyScreen: NSObject {
         stack.spacing = 18
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
+        panel.controls = stack
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: content.centerYAnchor)
@@ -161,9 +168,8 @@ final class BlackoutPrivacyScreen: NSObject {
     }
 
     private func screenParametersChanged() {
-        let screens = Self.currentScreens()
-        for (id, panel) in panels {
-            if let screen = screens[id] { panel.setFrame(screen.frame, display: true) }
+        if let (id, panel) = presentation, let screen = Self.currentScreens()[id] {
+            panel.setFrame(screen.frame, display: true)
         }
     }
 
@@ -171,8 +177,8 @@ final class BlackoutPrivacyScreen: NSObject {
         closed = true
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
-        for panel in panels.values { panel.close() }
-        panels.removeAll()
+        presentation?.panel.close()
+        presentation = nil
         buttons.removeAll()
         messages.removeAll()
         right = nil

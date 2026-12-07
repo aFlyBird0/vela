@@ -135,7 +135,9 @@ Intrusive live tests are not routine validation:
   before any unlocked desktop content. Verify the system unlocks normally.
   Select Show Vela Privacy Screen and repeat with remote access on and off.
   Verify all physical displays show the privacy screen, including a previously
-  mirrored display, before any desktop content. Verify local recovery opens the
+  mirrored display, before any desktop content. Leave the displays disconnected
+  for at least 30 seconds before trying local recovery. Verify the dedicated
+  privacy screen is absent from the remote display picker. Verify local recovery opens the
   Vela prompt with the macOS session still unlocked. While the prompt is visible,
   verify remote video still targets a virtual display and remote input stops.
   Cancel authentication, retry with Touch ID and the Mac password, and verify

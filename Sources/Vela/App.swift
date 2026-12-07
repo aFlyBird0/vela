@@ -714,11 +714,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         pet.setBlackout(active: false, starting: true)
+        let privacyScreen = if recovery == .privacyScreen {
+            BlackoutPrivacyScreen(restore: { [weak service] verified, failure in
+                await service?.finishCompanionAuthentication(verified: verified, failure: failure) ?? false
+            })
+        } else {
+            nil as BlackoutPrivacyScreen?
+        }
+        blackoutPrivacyScreen = privacyScreen
         companionBlackoutTask = Task { [weak self] in
             guard let self else { return }
             let countdown = BlackoutCountdown()
             defer {
                 countdown.stop()
+                if !service.companionBlackoutActive {
+                    privacyScreen?.close()
+                    self.blackoutPrivacyScreen = nil
+                }
                 self.companionBlackoutTask = nil
                 self.pet.setBlackout(active: service.companionBlackoutActive)
             }
@@ -727,7 +739,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 try await countdown.waitForCompletion()
                 try Task.checkCancellation()
                 try await service.beginCompanionBlackout(lockBeforeRestore: recovery == .systemLockScreen,
-                                                         localAuthentication: recovery == .privacyScreen)
+                    preparePrivacyScreen: privacyScreen.map { screen in
+                        { id in try await screen.prepare(on: id) }
+                    })
             } catch is CancellationError {
             } catch {
                 countdown.stop()
@@ -739,14 +753,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func showBlackoutPrivacyScreen() {
-        guard blackoutPrivacyScreen == nil, let service = remoteRuntime?.service, !terminationPending else { return }
-        let screen = BlackoutPrivacyScreen(restore: { [weak service] verified, failure in
-            await service?.finishCompanionAuthentication(verified: verified, failure: failure) ?? false
-        })
-        blackoutPrivacyScreen = screen
+        guard let screen = blackoutPrivacyScreen, let service = remoteRuntime?.service, !terminationPending else { return }
         Task {
-            await screen.show(reconnect: { try await service.reconnectCompanionAuthenticationDisplays(fade: $0) },
-                              displaysReady: { service.companionAuthenticationDisplaysReady },
+            await screen.show(reconnect: { try await service.reconnectCompanionAuthenticationDisplays() },
                               didPresent: { try service.confirmCompanionAuthenticationPresentation() })
         }
     }
