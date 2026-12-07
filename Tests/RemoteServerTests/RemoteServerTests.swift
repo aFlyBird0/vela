@@ -37,6 +37,17 @@ final class RemoteServerTests: XCTestCase {
         XCTAssertFalse(try layout(lock: false, authentication: false).requiresCompanionLock(showDesktop: false))
     }
 
+    func testPrivacyPresentationAllowsTopologyChangesUntilTheCurtainIsReady() {
+        XCTAssertTrue(PhysicalDisplayWatchdog.authenticationTopologyIsValid(
+            presented: false, expectedTopology: false, preparationSeconds: 3))
+        XCTAssertFalse(PhysicalDisplayWatchdog.authenticationTopologyIsValid(
+            presented: false, expectedTopology: true, preparationSeconds: 8))
+        XCTAssertFalse(PhysicalDisplayWatchdog.authenticationTopologyIsValid(
+            presented: true, expectedTopology: false, preparationSeconds: 3))
+        XCTAssertTrue(PhysicalDisplayWatchdog.authenticationTopologyIsValid(
+            presented: true, expectedTopology: true, preparationSeconds: 60))
+    }
+
     func testBlackoutRestoresOnlyWhenActiveForPhysicalInput() {
         let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 0, keyDown: true)!
         event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)

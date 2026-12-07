@@ -669,6 +669,8 @@ public final class RemoteHostService {
             throw error
         }
         companionDisplays = replacements
+        let recovery = localAuthentication ? "privacyScreen" : lockBeforeRestore ? "systemLockScreen" : "desktop"
+        record("companion-blackout-started", ["recovery": recovery])
         if peer != nil {
             let id = (capture.displayID ?? selectedDisplayID).flatMap { replacements[$0]?.id }
                 ?? (selectedDisplayID.flatMap { CGDisplayIsOnline($0) != 0 ? $0 : nil }) ?? CGMainDisplayID()
@@ -694,20 +696,27 @@ public final class RemoteHostService {
         needsCaptureRebuild = true
     }
 
-    public func reconnectCompanionAuthenticationDisplays() throws -> Set<UInt32> {
+    public func reconnectCompanionAuthenticationDisplays(fade: BlackoutDisplayFade) async throws -> Set<UInt32> {
         guard companionBlackoutActive, companionDisplayRecovery == nil, !suspended else {
             throw RemoteError.message("The physical display privacy screen could not be opened.")
         }
         input.enabled = false
-        return try blackout.reconnectForAuthentication()
+        return try await blackout.reconnectForAuthentication(fade: fade)
     }
 
     public var companionAuthenticationDisplaysReady: Bool {
         blackout.isPresentingAuthentication && blackout.isIsolated
     }
 
-    public func finishCompanionAuthentication(verified: Bool) async -> Bool {
-        guard blackout.localAuthenticationRequested, !verified || companionAuthenticationDisplaysReady else { return false }
+    public func confirmCompanionAuthenticationPresentation() throws {
+        try blackout.confirmAuthenticationPresentation()
+        record("companion-privacy-screen-presented")
+    }
+
+    public func finishCompanionAuthentication(verified: Bool, failure: String?) async -> Bool {
+        guard blackout.localAuthenticationRequested, !verified ||
+            (blackout.authenticationPresentationConfirmed && companionAuthenticationDisplaysReady) else { return false }
+        if let failure { record("companion-privacy-screen-fallback", ["reason": failure]) }
         if !verified, companionDisplayRecovery == nil { blackout.disconnectAuthenticationDisplays() }
         await restoreCompanionBlackout(showDesktop: verified)
         return !companionBlackoutActive

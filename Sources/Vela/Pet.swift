@@ -743,6 +743,7 @@ final class PetController {
     private static let displayModeIcon = approvedIcon("display")
     private static let systemModeIcon = approvedIcon("system")
     private static let lidModeIcon = approvedIcon("lid")
+    private static let blackoutIcon = approvedIcon("blackout")
     private static let settingsIcon = approvedIcon("settings")
 
     private static func icon(for mode: KeepAwakeMode) -> NSImage {
@@ -892,7 +893,7 @@ final class PetController {
         agentDivider.boxType = .separator
         bar.addSubview(agentDivider)
         blackoutButton.frame = NSRect(x: 114, y: 3, width: 28, height: 24)
-        blackoutButton.image = NSImage(systemSymbolName: "rectangle.on.rectangle.slash", accessibilityDescription: nil)
+        blackoutButton.image = Self.blackoutIcon
         blackoutButton.imagePosition = .imageOnly
         blackoutButton.imageScaling = .scaleProportionallyDown
         blackoutButton.isBordered = false
@@ -1196,7 +1197,6 @@ final class PetController {
             blackoutStarting ? label : L("Disconnect physical displays · Local input restores them")
         blackoutButton.setAccessibilityLabel(label)
         blackoutButton.isEnabled = onBlackout != nil && !blackoutActive && !blackoutStarting
-        blackoutButton.contentTintColor = blackoutActive ? .controlAccentColor : .labelColor
     }
 
     func setDutyPhase(_ phase: DutyPhase) {

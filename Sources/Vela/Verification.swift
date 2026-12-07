@@ -77,7 +77,7 @@ private func exportControlIconPreview(_ images: [NSImage], to path: String) thro
     NSRect(x: 0, y: 0, width: cellWidth * images.count, height: 100).fill()
     for (index, image) in images.enumerated() {
         image.draw(in: NSRect(x: index * cellWidth + 22, y: 27, width: 48, height: 48))
-        let label = ["Power", "Agent", "Display", "System", "Lid", "Settings"][index]
+        let label = ["Power", "Agent", "Display", "System", "Lid", "Blackout", "Settings"][index]
         (label as NSString).draw(at: NSPoint(x: index * cellWidth + 20, y: 10),
                                  withAttributes: [.font: NSFont.systemFont(ofSize: 11),
                                                   .foregroundColor: NSColor.black])
@@ -940,15 +940,17 @@ func verifyVela() throws {
     precondition(delegate.pet.powerButton.image?.size == NSSize(width: 24, height: 24))
     precondition(delegate.pet.modeButton.image?.size == NSSize(width: 24, height: 24))
     precondition(delegate.pet.agentButton.image?.size == NSSize(width: 24, height: 24))
+    precondition(delegate.pet.blackoutButton.image?.size == NSSize(width: 24, height: 24))
     precondition(delegate.pet.settingsButton.image?.size == NSSize(width: 24, height: 24))
     precondition(delegate.pet.powerButton.image?.isTemplate == true &&
                  delegate.pet.agentButton.image?.isTemplate == true &&
                  delegate.pet.modeButton.image?.isTemplate == false &&
+                 delegate.pet.blackoutButton.image?.isTemplate == false &&
                  delegate.pet.settingsButton.image?.isTemplate == false)
     let inactivePowerIcon = delegate.pet.powerButton.image!
     let inactiveAgentIcon = delegate.pet.agentButton.image!
     let icons = [delegate.pet.powerButton.image!, delegate.pet.agentButton.image!,
-                 displayIcon, systemIcon, lidIcon, delegate.pet.settingsButton.image!]
+                 displayIcon, systemIcon, lidIcon, delegate.pet.blackoutButton.image!, delegate.pet.settingsButton.image!]
     if let path = ProcessInfo.processInfo.environment["VELA_CONTROL_ICON_PREVIEW"] {
         try exportControlIconPreview(icons, to: path)
     }
@@ -958,7 +960,7 @@ func verifyVela() throws {
                                      $0.height >= 14 && $0.height <= 22 })
     let inkAreas = ink.map { $0.width * $0.height }
     precondition(inkAreas.max()! / inkAreas.min()! <= 1.1)
-    print("PASS: six approved control icons preserve shape and balance visible area")
+    print("PASS: seven control icons preserve shape and balance visible area")
     delegate.pet.powerButton.mouseEntered(with: helpEvent)
     precondition(delegate.pet.powerButton.helpIsPending && !delegate.pet.powerButton.helpIsVisible)
     RunLoop.current.run(until: Date().addingTimeInterval(2.9))

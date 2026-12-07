@@ -691,13 +691,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showBlackoutPrivacyScreen() {
         guard blackoutPrivacyScreen == nil, let service = remoteRuntime?.service, !terminationPending else { return }
-        let screen = BlackoutPrivacyScreen(restore: { [weak service] verified in
-            await service?.finishCompanionAuthentication(verified: verified) ?? false
+        let screen = BlackoutPrivacyScreen(restore: { [weak service] verified, failure in
+            await service?.finishCompanionAuthentication(verified: verified, failure: failure) ?? false
         })
         blackoutPrivacyScreen = screen
         Task {
-            await screen.show(reconnect: { try service.reconnectCompanionAuthenticationDisplays() },
-                              displaysReady: { service.companionAuthenticationDisplaysReady })
+            await screen.show(reconnect: { try await service.reconnectCompanionAuthenticationDisplays(fade: $0) },
+                              displaysReady: { service.companionAuthenticationDisplaysReady },
+                              didPresent: { try service.confirmCompanionAuthenticationPresentation() })
         }
     }
 

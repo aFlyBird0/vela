@@ -1,7 +1,9 @@
 import AppKit
 import LocalAuthentication
 import LocalAuthenticationEmbeddedUI
+import QuartzCore
 import RemoteCore
+import RemoteRTC
 import VelaLocalization
 
 @MainActor
@@ -17,9 +19,9 @@ final class BlackoutPrivacyScreen: NSObject {
     private var screenObserver: NSObjectProtocol?
     private var right: LARight?
     private var closed = false
-    private let restore: (Bool) async -> Bool
+    private let restore: (Bool, String?) async -> Bool
 
-    init(restore: @escaping (Bool) async -> Bool) {
+    init(restore: @escaping (Bool, String?) async -> Bool) {
         self.restore = restore
     }
 
@@ -27,28 +29,34 @@ final class BlackoutPrivacyScreen: NSObject {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
     }
 
-    func show(reconnect: () throws -> Set<UInt32>, displaysReady: () -> Bool) async {
-        var token = CGDisplayFadeReservationToken()
-        let reserved = CGAcquireDisplayFadeReservation(10, &token) == .success
-        defer { if reserved { _ = CGReleaseDisplayFadeReservation(token) } }
+    func show(reconnect: (BlackoutDisplayFade) async throws -> Set<UInt32>, displaysReady: () -> Bool,
+              didPresent: () throws -> Void) async {
+        guard let fade = await BlackoutDisplayFade.begin() else {
+            if !closed { _ = await restore(false, "fade-unavailable") }
+            return
+        }
+        defer { fade.release() }
+        var failure = "display-reconnect"
         do {
-            guard reserved, CGDisplayFade(token, 0, Float(kCGDisplayBlendNormal), Float(kCGDisplayBlendSolidColor),
-                                          0, 0, 0, 1) == .success else {
-                throw RemoteError.message("The physical display privacy screen could not be opened.")
-            }
-            let ids = try reconnect()
-            for _ in 0..<25 {
+            guard !closed else { return }
+            let ids = try await reconnect(fade)
+            failure = "privacy-windows-unavailable"
+            for _ in 0..<75 {
                 guard !closed else { return }
                 let screens = Self.currentScreens()
-                if displaysReady(), ids.allSatisfy({ screens[$0] != nil }),
-                   let focusID = ids.sorted().first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? ids.min() {
-                    for id in ids.sorted() {
-                        guard let screen = screens[id] else { continue }
+                for id in ids.sorted() {
+                    guard let screen = screens[id] else { continue }
+                    if let panel = panels[id] {
+                        if panel.frame != screen.frame { panel.setFrame(screen.frame, display: true) }
+                    } else {
                         let panel = makePanel(screen: screen)
                         panels[id] = panel
                         panel.orderFrontRegardless()
                         panel.displayIfNeeded()
                     }
+                }
+                if displaysReady(), ids.allSatisfy({ screens[$0] != nil }),
+                   let focusID = ids.sorted().first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? ids.min() {
                     NSApp.activate()
                     panels[focusID]?.makeKeyAndOrderFront(nil)
                     let bounds = CGDisplayBounds(focusID)
@@ -58,6 +66,11 @@ final class BlackoutPrivacyScreen: NSObject {
                     ) { [weak self] _ in
                         MainActor.assumeIsolated { self?.screenParametersChanged() }
                     }
+                    CATransaction.flush()
+                    try await Task.sleep(for: .milliseconds(100))
+                    guard !closed else { return }
+                    try didPresent()
+                    buttons.forEach { $0.isEnabled = true }
                     return
                 }
                 try await Task.sleep(for: .milliseconds(40))
@@ -65,7 +78,7 @@ final class BlackoutPrivacyScreen: NSObject {
             throw RemoteError.message("The physical display privacy screen could not be opened.")
         } catch {
             guard !closed else { return }
-            _ = await restore(false)
+            _ = await restore(false, failure)
         }
     }
 
@@ -104,6 +117,7 @@ final class BlackoutPrivacyScreen: NSObject {
         let button = NSButton(title: L("Unlock Physical Displays…"), target: self, action: #selector(unlock(_:)))
         button.bezelStyle = .rounded
         button.controlSize = .large
+        button.isEnabled = false
         button.keyEquivalent = "\r"
         let message = NSTextField(labelWithString: "")
         message.textColor = .secondaryLabelColor
@@ -135,7 +149,7 @@ final class BlackoutPrivacyScreen: NSObject {
             do {
                 try await authorization.authorize(localizedReason: L("Unlock this Mac’s physical displays."), in: panel)
                 guard !closed, right === authorization else { return }
-                if authorization.state == .authorized, await restore(true) { return }
+                if authorization.state == .authorized, await restore(true, nil) { return }
             } catch {
                 // Cancellation and authentication failures leave the privacy screen up.
             }
