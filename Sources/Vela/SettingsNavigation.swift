@@ -21,23 +21,25 @@ final class SettingsPageView: NSViewController {
         document.isCard = false; document.refreshColors(); document.layer?.cornerRadius = 0
         document.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10
+        stack.orientation = .vertical; stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false; document.addSubview(stack)
+        let preferredWidth = stack.widthAnchor.constraint(
+            equalTo: document.widthAnchor, constant: -2 * SettingsStyle.pageInset)
+        preferredWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20)
+            stack.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: SettingsStyle.maximumContentWidth),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: document.widthAnchor, constant: -2 * SettingsStyle.pageInset),
+            preferredWidth,
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24)
         ])
-        for section in sections {
-            stack.addArrangedSubview(section)
-            section.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
+        SettingsStyle.addSections(sections, to: stack)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }
@@ -58,7 +60,7 @@ private final class SettingsSidebar: NSViewController, NSTableViewDataSource, NS
         scroll.contentView.drawsBackground = false
         table.addTableColumn(NSTableColumn(identifier: .init("page")))
         table.headerView = nil; table.style = .sourceList; table.backgroundColor = .clear
-        table.rowHeight = 30; table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.rowHeight = 32; table.intercellSpacing = NSSize(width: 0, height: 2)
         table.dataSource = self; table.delegate = self; table.allowsEmptySelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.setAccessibilityLabel(L("Settings categories"))
@@ -76,8 +78,9 @@ private final class SettingsSidebar: NSViewController, NSTableViewDataSource, NS
         let cell = NSTableCellView()
         let label = NSTextField(labelWithString: page.title)
         label.font = .systemFont(ofSize: 13)
+        label.lineBreakMode = .byTruncatingTail
         let icon = SettingsStyle.icon(page, size: 20)
-        let stack = NSStackView(views: [icon, label]); stack.spacing = 8
+        let stack = NSStackView(views: [icon, label]); stack.spacing = 9
         stack.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview(stack)
         cell.textField = label
         NSLayoutConstraint.activate([
@@ -109,8 +112,8 @@ private final class SettingsSidebar: NSViewController, NSTableViewDataSource, NS
 @MainActor
 final class SettingsGlassNavigation: NSView {
     let glass = NSGlassEffectView()
-    let back = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)!, target: nil, action: nil)
-    let forward = NSButton(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)!, target: nil, action: nil)
+    let back = NSButton(title: "", target: nil, action: nil)
+    let forward = NSButton(title: "", target: nil, action: nil)
     private let fallbackSurface = SettingsSurface()
     private let controls = NSStackView()
     private(set) var usesOpaqueBackground = false
@@ -118,8 +121,11 @@ final class SettingsGlassNavigation: NSView {
         super.init(frame: frame)
         glass.style = .regular; glass.cornerRadius = 18
         if #available(macOS 27.0, *) { glass.effectIsInteractive = true }
+        back.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+        forward.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
         for button in [back, forward] {
             button.isBordered = false; button.imagePosition = .imageOnly
+            button.symbolConfiguration = .init(pointSize: 13, weight: .medium)
             button.contentTintColor = .labelColor
             button.widthAnchor.constraint(equalToConstant: 31).isActive = true
             button.heightAnchor.constraint(equalToConstant: 30).isActive = true
@@ -191,8 +197,8 @@ final class SettingsNavigationController: NSSplitViewController, NSToolbarDelega
         super.init(nibName: nil, bundle: nil)
         splitView.isVertical = true; splitView.dividerStyle = .thin
         let item = NSSplitViewItem(sidebarWithViewController: sidebar)
-        item.minimumThickness = 164; item.maximumThickness = 184
-        item.preferredThicknessFraction = 0.19
+        item.minimumThickness = 176; item.maximumThickness = 200
+        item.preferredThicknessFraction = 0.22
         item.canCollapse = false; item.canCollapseFromWindowResize = false
         item.holdingPriority = .init(751)
         addSplitViewItem(item)
@@ -212,7 +218,7 @@ final class SettingsNavigationController: NSSplitViewController, NSToolbarDelega
             ])
         }
         sidebar.onSelect = { [weak self] in self?.select($0) }
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         navigation.back.target = self; navigation.back.action = #selector(back)
         navigation.forward.target = self; navigation.forward.action = #selector(forward)
         select(.general, recordHistory: false)
@@ -243,8 +249,8 @@ final class SettingsNavigationController: NSSplitViewController, NSToolbarDelega
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar; window.toolbarStyle = .unified
         window.titleVisibility = .hidden
-        window.titlebarSeparatorStyle = .none
-        splitView.setPosition(164, ofDividerAt: 0)
+        window.titlebarSeparatorStyle = .line
+        splitView.setPosition(180, ofDividerAt: 0)
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.sidebarTrackingSeparator, .init("navigation"), .init("pageTitle"), .flexibleSpace]

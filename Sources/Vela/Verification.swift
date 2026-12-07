@@ -9,8 +9,8 @@ import Metal
 @MainActor
 private final class VerificationApplication: NSObject,NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.main.async {
-            do { try verifyVela();exit(0) }
+        Task { @MainActor in
+            do { try verifyVela(); try await verifyClosedLidShortcut(); exit(0) }
             catch { fputs("FAIL: \(error.localizedDescription)\n",stderr);exit(1) }
         }
     }
@@ -98,6 +98,84 @@ private final class TestLoginItem: LoginItemServicing {
     }
     func unregister() throws { status = .notRegistered }
     func openSettings() {}
+}
+
+@MainActor
+private final class TestLidSession: LidSessionControlling {
+    private(set) var isHeld = false
+    private(set) var starts = 0
+    let isAuthorized = true
+    let lastMessage = ""
+    var hasSession: Bool { isHeld }
+    func open() async -> Bool { starts += 1; isHeld = true; return true }
+    func heartbeat() async -> Bool { isHeld }
+    func close() async -> Bool { disconnect(); return true }
+    func disconnect() { isHeld = false }
+    func disconnectAndConfirmRestored() async -> Bool { await close() }
+}
+
+@MainActor
+private func verifyClosedLidShortcut() async throws {
+    let suite = "Vela.lid-shortcut.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    let files = RemoteFiles(directory: FileManager.default.temporaryDirectory.appendingPathComponent(suite))
+    defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: files.directory)
+    }
+    defaults.set(false, forKey: "velaAutomaticallyCheckUpdates")
+    let lid = TestLidSession()
+    let delegate = AppDelegate(defaults: defaults, remoteSettings: RemoteSettingsController(files: files), lidClient: lid)
+    delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    defer { delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
+    try delegate.hotKey.setShortcut(Shortcut(keyCode: UInt32(kVK_F17),
+        modifiers: UInt32(cmdKey | controlKey | optionKey), keyLabel: "F17"), for: .keepLidAwake)
+
+    var event: EventRef?
+    precondition(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                             GetCurrentEventTime(), 0, &event) == noErr)
+    defer { ReleaseEvent(event!) }
+    var key = EventHotKeyID(signature: 0x41575054, id: ShortcutAction.keepLidAwake.eventID)
+    precondition(SetEventParameter(event!, EventParamName(kEventParamDirectObject),
+        EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &key) == noErr)
+
+    func send() { precondition(SendEventToEventTarget(event!, GetApplicationEventTarget()) == noErr) }
+    func waitFor(_ complete: () -> Bool) async throws {
+        for _ in 0..<40 {
+            if complete() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        precondition(complete(), "The closed-lid shortcut did not reach the expected state")
+    }
+    precondition(delegate.duty.source == .off && delegate.keepAwakeMode == .display)
+    send()
+    precondition(delegate.duty.source == .manual && delegate.keepAwakeMode == .lid)
+    precondition(defaults.string(forKey: AppDelegate.keepAwakeModeKey) == KeepAwakeMode.lid.rawValue)
+    try await waitFor { lid.isHeld && delegate.power.mode == .lid }
+    precondition(lid.starts == 1)
+
+    // Simulate a cooling recovery that left the selected mode on lid but
+    // resumed the session using a system assertion.
+    let now = ProcessInfo.processInfo.systemUptime
+    func observation(_ seconds: TimeInterval, heat: DutyHeat) -> DutyObservation {
+        .init(now: now + seconds, busyAgents: "", battery: nil, heat: heat,
+              assertionHeld: delegate.power.isEnabled, assertionMode: delegate.power.mode,
+              lidHeld: lid.isHeld, lidAvailable: true)
+    }
+    delegate.applyDutyEffects(delegate.duty.tick(observation(0, heat: .critical)))
+    try await waitFor { !lid.isHeld }
+    delegate.applyDutyEffects(delegate.duty.tick(observation(1, heat: .fair)))
+    delegate.applyDutyEffects(delegate.duty.tick(observation(130, heat: .fair)))
+    precondition(delegate.keepAwakeMode == .lid && delegate.duty.effectiveMode == .system &&
+                 delegate.power.mode == .system)
+    send()
+    try await waitFor { lid.isHeld && delegate.power.mode == .lid }
+    precondition(lid.starts == 2)
+    send()
+    precondition(delegate.power.mode == .lid && lid.starts == 2)
+    delegate.toggle()
+    try await waitFor { !lid.isHeld && !delegate.power.isEnabled }
+    print("PASS: closed-lid shortcut starts a session and reopens it after a system-mode fallback")
 }
 
 @MainActor
@@ -235,21 +313,32 @@ func verifyVela() throws {
     precondition(!power.isEnabled && IOPMAssertionCopyProperties(id) == nil)
     print("PASS: display assertion enable/idempotence/disable/release")
 
-    let hotKey = HotKey()
-    defer { hotKey.stop() }
-    try hotKey.install()
+    let shortcutSuite = "Vela.shortcuts.\(UUID().uuidString)"
+    let shortcutDefaults = UserDefaults(suiteName: shortcutSuite)!
+    defer { shortcutDefaults.removePersistentDomain(forName: shortcutSuite) }
     let candidate = Shortcut(keyCode: UInt32(kVK_F19), modifiers: UInt32(cmdKey | controlKey | optionKey), keyLabel: "F19")
-    try hotKey.register(candidate)
-    try hotKey.register(candidate)
-    let other = HotKey()
-    defer { other.stop() }
+    shortcutDefaults.set(try JSONEncoder().encode(candidate), forKey: "shortcut")
+    let hotKey = HotKey(defaults: shortcutDefaults)
+    defer { hotKey.stop() }
+    try hotKey.start()
+    precondition(hotKey.shortcuts == [.toggleKeepAwake: candidate])
+    try hotKey.setShortcut(candidate, for: .toggleKeepAwake)
+    let alternative = Shortcut(keyCode: UInt32(kVK_F18), modifiers: candidate.modifiers, keyLabel: "F18")
+    try hotKey.setShortcut(alternative, for: .keepSystemAwake)
     do {
-        try other.register(candidate)
+        try hotKey.setShortcut(candidate, for: .keepSystemAwake)
         fatalError("A duplicate hotkey should not register")
     } catch {
-        precondition(hotKey.shortcut == candidate && other.shortcut == nil)
+        precondition(hotKey.shortcuts == [.toggleKeepAwake: candidate, .keepSystemAwake: alternative])
     }
-    print("PASS: hotkey registration/conflict handling")
+    precondition(HotKey(defaults: shortcutDefaults).shortcuts == hotKey.shortcuts)
+    try hotKey.setShortcut(nil, for: .toggleKeepAwake)
+    try hotKey.setShortcut(nil, for: .keepSystemAwake)
+    precondition(HotKey(defaults: shortcutDefaults).shortcuts.isEmpty)
+    try hotKey.setShortcut(.initial, for: .toggleAgentWatch)
+    try hotKey.reset()
+    precondition(HotKey(defaults: shortcutDefaults).shortcuts == [.toggleKeepAwake: .initial])
+    print("PASS: independent shortcut registration, legacy migration, conflicts, clearing, and reset")
     hotKey.stop()
 
     let suite = "Vela.verification.\(UUID().uuidString)"
@@ -668,6 +757,9 @@ func verifyVela() throws {
     let delegate = AppDelegate(defaults: defaults, remoteSettings: isolatedRemoteSettings)
     delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     defer { delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
+    delegate.status.menu?.update()
+    precondition(delegate.blackoutItem.target === delegate && delegate.blackoutItem.action != nil &&
+                 !delegate.blackoutItem.isEnabled)
     let languagePreference = UserDefaults.standard.object(forKey: Localization.preferenceKey)
     delegate.settings.show()
     delegate.settings.durationField.stringValue = "123"
@@ -677,6 +769,8 @@ func verifyVela() throws {
         Localization.setLanguage(language)
         precondition(delegate.settings.window.title == L("Vela Settings"))
         precondition(delegate.toggleItem.title == L("Turn on keep-awake"))
+        precondition(delegate.status.menu?.items.contains(delegate.blackoutItem) == true)
+        precondition(delegate.blackoutItem.title == L("Disconnect physical displays"))
         precondition(delegate.settings.durationField.placeholderString == L("Custom"))
         if language == .simplifiedChinese { precondition(SettingsPage.allCases.allSatisfy { $0.title.count == 2 }) }
         precondition(delegate.pet.modeMenu.items[1].title == L("Allow display sleep, keep system running"))
@@ -1014,26 +1108,68 @@ func verifyVela() throws {
     precondition(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
                              GetCurrentEventTime(), 0, &event) == noErr)
     defer { ReleaseEvent(event!) }
-    var key = EventHotKeyID(signature: 0x41575054, id: 1)
-    precondition(SetEventParameter(event!, EventParamName(kEventParamDirectObject),
-                                  EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &key) == noErr)
+    func sendShortcut(_ action: ShortcutAction) {
+        var key = EventHotKeyID(signature: 0x41575054, id: action.eventID)
+        precondition(SetEventParameter(event!, EventParamName(kEventParamDirectObject),
+                                      EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &key) == noErr)
+        precondition(SendEventToEventTarget(event!, GetApplicationEventTarget()) == noErr)
+    }
     delegate.hotKey.suspended = true
-    precondition(SendEventToEventTarget(event!, GetApplicationEventTarget()) == noErr)
+    sendShortcut(.toggleKeepAwake)
     precondition(!delegate.power.isEnabled, "Recording must suppress toggles")
     delegate.hotKey.suspended = false
-    precondition(SendEventToEventTarget(event!, GetApplicationEventTarget()) == noErr)
+    sendShortcut(.toggleKeepAwake)
     precondition(delegate.power.isEnabled && delegate.pet.panel.isVisible)
-    precondition(SendEventToEventTarget(event!, GetApplicationEventTarget()) == noErr)
+    sendShortcut(.toggleKeepAwake)
     precondition(!delegate.power.isEnabled && delegate.pet.panel.isVisible)
-    print("PASS: Carbon hotkey event delivery/recording suppression/toggle")
+    try delegate.hotKey.setShortcut(candidate, for: .keepSystemAwake)
+    try delegate.hotKey.setShortcut(alternative, for: .keepDisplayAwake)
+    sendShortcut(.keepSystemAwake)
+    precondition(delegate.duty.source == .manual && delegate.power.mode == .system)
+    sendShortcut(.keepSystemAwake)
+    precondition(delegate.power.mode == .system)
+    sendShortcut(.keepDisplayAwake)
+    precondition(delegate.duty.source == .manual && delegate.power.mode == .display)
+    sendShortcut(.toggleKeepAwake)
+    try delegate.hotKey.setShortcut(
+        Shortcut(keyCode: UInt32(kVK_F17), modifiers: candidate.modifiers, keyLabel: "F17"), for: .keepLidAwake)
+    // The lid shortcut is registered but its action is not invoked by the self-test.
+    try delegate.hotKey.setShortcut(
+        Shortcut(keyCode: UInt32(kVK_F16), modifiers: candidate.modifiers, keyLabel: "F16"), for: .toggleAgentWatch)
+    sendShortcut(.toggleAgentWatch)
+    precondition(delegate.duty.source == .agent)
+    sendShortcut(.toggleAgentWatch)
+    precondition(delegate.duty.source == .off)
+    print("PASS: Carbon shortcut routing for the keep-awake modes and Agent watch")
     precondition(!delegate.status.menu!.items.contains { $0.title.contains(L("Shortcut")) || $0.title.contains(L("Watch diagnostics")) })
     delegate.showSettings()
-    delegate.settings.shortcutButton.performClick(nil)
-    precondition(delegate.settings.window.isVisible && delegate.settings.shortcutButton.title == L("Press a shortcut…"))
+    delegate.settings.navigationController.select(.shortcuts)
+    let shortcuts = delegate.settings.shortcuts
+    precondition(shortcuts.recordButtons.count == ShortcutAction.allCases.count)
+    precondition(shortcuts.clearButtons.values.allSatisfy {
+        $0.title.isEmpty && $0.imagePosition == .imageOnly && $0.image != nil
+    })
+    let blackoutShortcut = shortcuts.recordButtons[.disconnectDisplays]!
+    let clearBlackoutShortcut = shortcuts.clearButtons[.disconnectDisplays]!
+    precondition(!shortcuts.clearButtons[.toggleKeepAwake]!.isHidden && clearBlackoutShortcut.isHidden)
+    blackoutShortcut.performClick(nil)
+    precondition(delegate.settings.window.isVisible && blackoutShortcut.title == L("Press a shortcut…"))
     precondition(delegate.hotKey.suspended)
+    delegate.settings.navigationController.select(.general)
+    precondition(!delegate.hotKey.suspended && blackoutShortcut.title == L("Set shortcut…"))
+    delegate.settings.navigationController.select(.shortcuts)
+    blackoutShortcut.performClick(nil)
     delegate.settings.window.close()
     precondition(!delegate.hotKey.suspended)
-    print("PASS: shortcut recorder remains available in settings; menu omits shortcut and diagnostics")
+    try delegate.hotKey.setShortcut(
+        Shortcut(keyCode: UInt32(kVK_F15), modifiers: candidate.modifiers, keyLabel: "F15"), for: .disconnectDisplays)
+    sendShortcut(.disconnectDisplays)
+    shortcuts.refresh()
+    precondition(!clearBlackoutShortcut.isHidden && clearBlackoutShortcut.isEnabled)
+    clearBlackoutShortcut.performClick(nil)
+    precondition(delegate.hotKey.shortcuts[.disconnectDisplays] == nil &&
+                 clearBlackoutShortcut.isHidden && blackoutShortcut.title == L("Set shortcut…"))
+    print("PASS: shortcut page records actions and cancels on page or window exit")
     delegate.pet.agentButton.performClick(nil)
     precondition(delegate.duty.source == .agent && delegate.pet.agentButton.state == .on &&
                  delegate.pet.agentButton.image != nil)
@@ -1051,7 +1187,7 @@ func verifyVela() throws {
     delegate.pet.view.menu!.performActionForItem(at: 3)
     precondition(!delegate.pet.panel.isVisible && delegate.power.assertion == beforeClose)
     precondition(delegate.petDisplayItem.title == L("Show companion"))
-    precondition(SendEventToEventTarget(event!, GetApplicationEventTarget()) == noErr)
+    sendShortcut(.toggleKeepAwake)
     precondition(!delegate.pet.panel.isVisible && !delegate.power.isEnabled, "Hotkey must not reopen the pet")
     delegate.status.menu!.performActionForItem(at: 1)
     precondition(delegate.pet.panel.isVisible && !delegate.power.isEnabled)
@@ -1061,8 +1197,17 @@ func verifyVela() throws {
     let settings = SettingsController(hotKey: delegate.hotKey, pet: delegate.pet,
                                       watchSettings: visualWatchSettings, loginItem: login, appearanceDefaults: defaults)
     precondition(settings.navigationController.splitViewItems.first?.behavior == .sidebar)
-    precondition(settings.navigationController.pages.count == 5 && settings.window.styleMask.contains(.resizable))
+    precondition(settings.navigationController.pages.count == 6 && settings.window.styleMask.contains(.resizable))
     precondition(settings.navigationController.pages.values.allSatisfy { $0.scroll.documentView?.isFlipped == true })
+    let runningVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+    let settingsLanguage = Localization.language
+    for language in VelaLanguage.allCases {
+        Localization.setLanguage(language)
+        settings.refreshLocalizedState()
+        precondition(settings.currentVersionLabel.stringValue == runningVersion &&
+                     settings.currentVersionLabel.accessibilityLabel() == L("Current version"))
+    }
+    Localization.setLanguage(settingsLanguage)
     precondition(settings.watchModeButton.itemTitles.count == 3)
     precondition(settings.watchModeButton.window === settings.window)
     let recovery = settings.blackoutRecoveryButton
@@ -1115,35 +1260,50 @@ func verifyVela() throws {
     settings.window.contentView!.layoutSubtreeIfNeeded()
     let navigation = settings.navigationController!
     let pageControls: [SettingsPage: [NSView]] = [
-        .general: [settings.languagePicker, settings.loginButton, settings.shortcutButton, settings.resetButton],
+        .general: [settings.languagePicker, settings.loginButton, settings.currentVersionLabel, settings.resetButton],
         .keepAwake: [settings.durationBar, settings.durationField, settings.idleField, settings.watchModeButton,
                      settings.blackoutRecoveryButton],
         .agent: [visualWatchSettings.grace, visualWatchSettings.activity, visualWatchSettings.battery, visualWatchSettings.agents],
+        .shortcuts: ShortcutAction.allCases.compactMap { settings.shortcuts.recordButtons[$0] },
         .appearance: [settings.appearancePicker.view, settings.sizeBar, settings.shapeButton, settings.moodButton, settings.paletteButton, settings.restPaletteButton]
     ]
-    for appearanceName: NSAppearance.Name in [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
-        settings.window.appearance = NSAppearance(named: appearanceName)
-        for size in [NSSize(width: 740, height: 540), NSSize(width: 800, height: 620), NSSize(width: 860, height: 650)] {
-            settings.window.setContentSize(size)
-            for page in SettingsPage.allCases {
-                navigation.select(page)
-                settings.window.contentView!.layoutSubtreeIfNeeded()
-                let content = navigation.pages[page]!
-                let document = content.scroll.documentView!
-                precondition(!content.view.isHidden && document.frame.width > 400)
-                for control in pageControls[page] ?? [] {
-                    let frame = control.convert(control.bounds, to: document)
-                    precondition(frame.width > 0 && frame.minX >= 0 && frame.maxX <= document.bounds.width + 1,
-                                 "Settings control escapes its page: \(page.rawValue)")
+    let appearances: [NSAppearance.Name] = [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]
+    let windowSizes = [NSSize(width: 740, height: 540), NSSize(width: 800, height: 620), NSSize(width: 1180, height: 720)]
+    for language in VelaLanguage.allCases {
+        Localization.setLanguage(language)
+        settings.refreshLocalizedState()
+        for appearanceName in appearances {
+            settings.window.appearance = NSAppearance(named: appearanceName)
+            for size in windowSizes {
+                settings.window.setContentSize(size)
+                for page in SettingsPage.allCases {
+                    navigation.select(page)
+                    settings.window.contentView!.layoutSubtreeIfNeeded()
+                    let content = navigation.pages[page]!
+                    let document = content.scroll.documentView!
+                    let groups = content.stack.frame
+                    precondition(!content.view.isHidden && document.frame.width > 400)
+                    precondition(groups.width <= SettingsStyle.maximumContentWidth &&
+                                 abs(groups.midX - document.bounds.midX) <= 1 &&
+                                 groups.minX >= SettingsStyle.pageInset - 1,
+                                 "Settings groups do not fit their page: \(page.rawValue)")
+                    for control in pageControls[page] ?? [] {
+                        let frame = control.convert(control.bounds, to: document)
+                        precondition(frame.width > 0 && frame.minX >= groups.minX &&
+                                     frame.maxX <= groups.maxX + 1,
+                                     "Settings control escapes its group: \(page.rawValue)")
+                    }
                 }
             }
         }
     }
+    Localization.setLanguage(settingsLanguage)
+    settings.refreshLocalizedState()
     settings.window.appearance = nil
     settings.window.setContentSize(NSSize(width: 860, height: 650))
     settings.window.contentView!.layoutSubtreeIfNeeded()
     let sidebarWidth = navigation.splitViewItems[0].viewController.view.frame.width
-    precondition(sidebarWidth >= 164 && sidebarWidth <= 184, "Settings sidebar must remain compact")
+    precondition(sidebarWidth >= 176 && sidebarWidth <= 200, "Settings sidebar must remain compact")
     precondition(AppAppearance.load(from: defaults) == .automatic)
     for (index, mode) in AppAppearance.allCases.enumerated() {
         settings.appearancePicker.buttons[index].performClick(nil)
@@ -1176,7 +1336,7 @@ func verifyVela() throws {
     navigation.navigation.configure(reduceTransparency: false)
     precondition(!navigation.navigation.usesOpaqueBackground && !navigation.navigation.glass.isHidden)
     navigation.select(.keepAwake)
-    print("PASS: native settings sidebar, five compact pages, history, light/dark/high-contrast layouts, and opaque accessibility fallback")
+    print("PASS: native settings sidebar, six compact pages, history, light/dark/high-contrast layouts, and opaque accessibility fallback")
     precondition(settings.window.contentView!.subviews.first!.frame.minY >= 0)
     precondition(settings.resetButton.window === settings.window)
     precondition(settings.watchModeButton.window === settings.window)
@@ -1260,13 +1420,13 @@ func verifyVela() throws {
     precondition(!delegate.power.isEnabled && delegate.wakeDeadline == nil)
     precondition(delegate.wakeDuration == .unlimited && settings.durationBar.duration == .unlimited)
     precondition(delegate.idleThreshold == .defaultValue && settings.idleField.stringValue == "4")
-    precondition(delegate.hotKey.shortcut == .initial && delegate.pet.petSize == 48)
+    precondition(delegate.hotKey.shortcuts == [.toggleKeepAwake: .initial] && delegate.pet.petSize == 48)
     precondition(delegate.pet.view.colorStyle == .radial && delegate.pet.view.palette == .rainbow)
     precondition(delegate.pet.view.restColor == nil && delegate.pet.view.restPalette == nil &&
         delegate.pet.view.restColorMode == .solid && !delegate.pet.automaticShape)
     precondition(delegate.pet.view.moodOverride == nil && delegate.pet.panel.isVisible)
     precondition(settings.sizeBar.size == 48 && settings.colorStyleButton.indexOfSelectedItem == 0)
-    for key in ["shortcut", "wakeDurationMinutes", "idleThresholdMinutes", AppDelegate.keepAwakeModeKey, "petSize", "petX", "petY", "colorStyle", "petPalette", "petCustomColor", "petRestColor", "petRestPalette", "petRestColorMode", "petShapeAuto"] {
+    for key in ["shortcut", HotKey.preferenceKey, "wakeDurationMinutes", "idleThresholdMinutes", AppDelegate.keepAwakeModeKey, "petSize", "petX", "petY", "colorStyle", "petPalette", "petCustomColor", "petRestColor", "petRestPalette", "petRestColorMode", "petShapeAuto"] {
         precondition(defaults.object(forKey: key) == nil, "Reset retained \(key)")
     }
     print("PASS: settings-only Reset restores defaults and stops active keep-awake")

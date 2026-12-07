@@ -9,7 +9,7 @@ final class SettingsSurface: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = 14
         refreshColors()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -21,16 +21,52 @@ final class SettingsSurface: NSView {
             let highContrast = effectiveAppearance.name == .accessibilityHighContrastAqua ||
                 effectiveAppearance.name == .accessibilityHighContrastDarkAqua ||
                 NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-            layer?.backgroundColor = (isCard ? base.blended(withFraction: 0.035, of: .labelColor)! : base).cgColor
-            layer?.borderColor = NSColor.separatorColor.cgColor
-            layer?.borderWidth = isCard && highContrast ? 1 : 0
-
+            let fill = isCard ? base.blended(withFraction: 0.045, of: .labelColor) ?? base : base
+            layer?.backgroundColor = fill.cgColor
+            let separator = NSColor.separatorColor
+            layer?.borderColor = (highContrast ? separator : separator.withAlphaComponent(separator.alphaComponent * 0.5)).cgColor
+            layer?.borderWidth = isCard ? (highContrast ? 1 : 0.5) : 0
         }
     }
 }
 
 @MainActor
+private final class SettingsSectionHeading: NSView {
+    init(_ title: String) {
+        super.init(frame: .zero)
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsStyle.rowInset),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            label.topAnchor.constraint(equalTo: topAnchor),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+@MainActor
 enum SettingsStyle {
+    static let rowInset: CGFloat = 16
+    static let pageInset: CGFloat = 24
+    static let maximumContentWidth: CGFloat = 736
+
+    static func addSections(_ sections: [NSView], to stack: NSStackView) {
+        for (index, section) in sections.enumerated() {
+            stack.addArrangedSubview(section)
+            section.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            guard index + 1 < sections.count else { continue }
+            let spacing: CGFloat
+            if sections[index + 1] is SettingsSectionHeading { spacing = 20 }
+            else if section is SettingsSectionHeading { spacing = 8 }
+            else { spacing = 12 }
+            stack.setCustomSpacing(spacing, after: section)
+        }
+    }
+
     static func compactSwitch() -> NSSwitch {
         let control = NSSwitch()
         control.controlSize = .mini
@@ -46,7 +82,7 @@ enum SettingsStyle {
     }
 
     static func row(_ title: String, _ control: NSView, subtitle: String? = nil, detail: NSView? = nil,
-                    alignment: NSLayoutConstraint.Attribute = .centerY) -> NSView {
+                    alignment: NSLayoutConstraint.Attribute = .centerY, symbol: String? = nil) -> NSView {
         let label = NSTextField(wrappingLabelWithString: title)
         label.font = .systemFont(ofSize: 13)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -57,20 +93,37 @@ enum SettingsStyle {
             labels.addArrangedSubview(detail)
             detail.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true
         }
-        let stack = NSStackView(views: [labels, NSView(), control])
-        stack.alignment = alignment; stack.spacing = 14
-        labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let leading: NSView
+        if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            let glyph = NSImageView(image: image)
+            glyph.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+            glyph.contentTintColor = .secondaryLabelColor
+            glyph.setAccessibilityElement(false)
+            NSLayoutConstraint.activate([
+                glyph.widthAnchor.constraint(equalToConstant: 18),
+                glyph.heightAnchor.constraint(equalToConstant: 18)
+            ])
+            let group = NSStackView(views: [glyph, labels])
+            group.alignment = .top
+            group.spacing = 9
+            leading = group
+        } else {
+            leading = labels
+        }
+        let stack = NSStackView(views: [leading, NSView(), control])
+        stack.alignment = alignment; stack.spacing = 12
+        leading.setContentHuggingPriority(.defaultLow, for: .horizontal)
         control.setContentHuggingPriority(.required, for: .horizontal)
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
         let container = NSView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 9),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -9),
-            container.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: rowInset),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -rowInset),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            container.heightAnchor.constraint(greaterThanOrEqualToConstant: 42),
             labels.widthAnchor.constraint(greaterThanOrEqualToConstant: title.isEmpty ? 0 : 100)
         ])
         return container
@@ -83,10 +136,10 @@ enum SettingsStyle {
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 9),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -9)
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: rowInset),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -rowInset),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10)
         ])
         for view in views { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         return container
@@ -111,8 +164,8 @@ enum SettingsStyle {
                 line.translatesAutoresizingMaskIntoConstraints = false; inset.addSubview(line)
                 NSLayoutConstraint.activate([
                     inset.heightAnchor.constraint(equalToConstant: 1),
-                    line.leadingAnchor.constraint(equalTo: inset.leadingAnchor, constant: 14),
-                    line.trailingAnchor.constraint(equalTo: inset.trailingAnchor, constant: -14),
+                    line.leadingAnchor.constraint(equalTo: inset.leadingAnchor, constant: rowInset),
+                    line.trailingAnchor.constraint(equalTo: inset.trailingAnchor, constant: -rowInset),
                     line.centerYAnchor.constraint(equalTo: inset.centerYAnchor)
                 ])
                 stack.addArrangedSubview(inset)
@@ -124,11 +177,7 @@ enum SettingsStyle {
         return surface
     }
 
-    static func heading(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
-        return label
-    }
+    static func heading(_ text: String) -> NSView { SettingsSectionHeading(text) }
 
     static func icon(_ page: SettingsPage, size: CGFloat) -> NSView {
         let tile = NSView(); tile.wantsLayer = true
@@ -153,12 +202,13 @@ enum SettingsStyle {
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, keepAwake, agent, appearance, remote
+    case general, keepAwake, agent, shortcuts, appearance, remote
     var title: String {
         switch self {
         case .general: L("General")
         case .keepAwake: L("Awake")
         case .agent: L("Watch")
+        case .shortcuts: L("Shortcuts")
         case .appearance: L("Appearance")
         case .remote: L("Remote")
         }
@@ -168,6 +218,7 @@ enum SettingsPage: String, CaseIterable {
         case .general: "gearshape.fill"
         case .keepAwake: "sun.max.fill"
         case .agent: "cpu.fill"
+        case .shortcuts: "keyboard"
         case .appearance: "paintpalette.fill"
         case .remote: "network"
         }
@@ -177,6 +228,7 @@ enum SettingsPage: String, CaseIterable {
         case .general: .systemGray
         case .keepAwake: .systemOrange
         case .agent: .systemPurple
+        case .shortcuts: .systemIndigo
         case .appearance: .systemPink
         case .remote: .systemBlue
         }

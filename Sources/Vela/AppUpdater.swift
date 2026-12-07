@@ -14,7 +14,7 @@ final class AppUpdater: NSObject {
     private let defaults: UserDefaults
     private var timer: Timer?
     private let appURL: URL
-    private let version: String
+    let currentVersion: String
     var onChange: (() -> Void)?
     var updateAvailable: Bool { state == .available }
     private var busy = false
@@ -22,7 +22,7 @@ final class AppUpdater: NSObject {
     init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
         self.defaults = defaults
         appURL = bundle.bundleURL
-        version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+        currentVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
         super.init()
         button.bezelStyle = .rounded
         button.target = self; button.action = #selector(performAction)
@@ -66,7 +66,7 @@ final class AppUpdater: NSObject {
         Task {
             defer { busy = false; refreshUI() }
             do {
-                update = try await service.check(currentVersion: version)
+                update = try await service.check(currentVersion: currentVersion)
                 state = update == nil ? .current : .available
                 defaults.set(Date().timeIntervalSince1970, forKey: "velaLastUpdateCheck")
             } catch UpdateError.rateLimited {
@@ -135,13 +135,13 @@ final class AppUpdater: NSObject {
         switch state {
         case .idle:
             button.title = L("Check for Updates…")
-            detail.stringValue = L("Version {0}. Updates are downloaded from GitHub Releases.", version)
+            detail.stringValue = L("Updates are downloaded from GitHub Releases.")
         case .checking:
             button.title = L("Checking…")
             detail.stringValue = L("Checking GitHub Releases for a newer version…")
         case .current:
             button.title = L("Check for Updates…")
-            detail.stringValue = L("Vela {0} is up to date.", version)
+            detail.stringValue = L("Vela is up to date.")
         case .available:
             button.title = L("Install and Restart")
             detail.stringValue = L("Vela {0} is available. Installing restarts Vela and disconnects remote sessions.", update?.version ?? "")

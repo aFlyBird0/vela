@@ -7,10 +7,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private static let projectURL = URL(string: "https://github.com/aiomni/vela")!
 
     let window: NSWindow
-    let shortcutButton = NSButton()
+    let shortcuts: ShortcutSettingsController
     let languagePicker = LanguagePicker()
     let appearancePicker: AppearancePreferencesController
-    let hint = NSTextField(wrappingLabelWithString: "")
     let durationBar = DurationProgressBar()
     let durationValueLabel = NSTextField(labelWithString: "")
     let durationField = NSTextField()
@@ -28,6 +27,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     let loginSettingsButton = NSButton(title: L("Open Login Items settings…"), target: nil, action: nil)
     let resetButton = NSButton(title: L("Reset to defaults"), target: nil, action: nil)
     let updater: AppUpdater
+    let currentVersionLabel: NSTextField
     let remoteSettings: RemoteSettingsController
     private(set) var navigationController: SettingsNavigationController!
     let colorStyleButton = NSPopUpButton()
@@ -40,7 +40,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private var palettePicker: PalettePickerController!
     private var restPalettePicker: PalettePickerController!
     private let loginItem: any LoginItemServicing
-    private let hotKey: HotKey
     private let pet: PetController
     private let watchSettings: WatchSettingsController
     private let defaults: UserDefaults
@@ -49,8 +48,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     var watchMode: KeepAwakeMode = .display {
         didSet { watchModeButton.selectItem(withTitle: watchModeTitle) }
     }
-    private var recorder: Any?
-    var onShortcut: ((Shortcut) -> Void)?
     var onDuration: ((WakeDuration) -> Bool)?
     var onIdleThreshold: ((IdleThreshold) -> Void)?
     var onWatchMode: ((KeepAwakeMode) -> Void)?
@@ -62,11 +59,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
          loginItem: any LoginItemServicing = MainAppLoginItem(),
          remoteSettings injectedRemoteSettings: RemoteSettingsController? = nil,
          appearanceDefaults: UserDefaults = .standard, updater: AppUpdater? = nil) {
-        self.updater = updater ?? AppUpdater(defaults: appearanceDefaults)
+        let updater = updater ?? AppUpdater(defaults: appearanceDefaults)
+        self.updater = updater
+        currentVersionLabel = NSTextField(labelWithString: updater.currentVersion)
         defaults = appearanceDefaults
         appearancePicker = AppearancePreferencesController(defaults: appearanceDefaults)
         self.remoteSettings = injectedRemoteSettings ?? RemoteSettingsController()
-        self.hotKey = hotKey
+        shortcuts = ShortcutSettingsController(hotKey: hotKey)
         self.pet = pet
         self.watchSettings = watchSettings
         self.wakeDuration = wakeDuration
@@ -81,12 +80,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         window.center()
         pet.onShapeChange = { [weak self] in self?.refreshShape() }
         window.minSize = NSSize(width: 740, height: 540)
-        shortcutButton.target = self
-        shortcutButton.action = #selector(recordShortcut)
-        shortcutButton.bezelStyle = .rounded
-        shortcutButton.widthAnchor.constraint(equalToConstant: 190).isActive = true
-        hint.stringValue = L("Click, then press a new shortcut. Esc cancels.")
-        for label in [hint, durationHint, idleHint, loginHint] {
+        for label in [durationHint, idleHint, loginHint] {
             label.textColor = .secondaryLabelColor
             label.font = .systemFont(ofSize: 11)
         }
@@ -171,31 +165,33 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             button.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
             button.imagePosition = .imageTrailing
         }
+        currentVersionLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        currentVersionLabel.textColor = .secondaryLabelColor
+        currentVersionLabel.isSelectable = true
+        currentVersionLabel.setAccessibilityLabel(L("Current version"))
         let general = SettingsPageView(.general, sections: [
             SettingsStyle.heading(L("Preferences")),
             SettingsStyle.group([
-                SettingsStyle.row(L("Language"), language),
-                SettingsStyle.row(L("Launch at login"), loginButton, detail: loginDetails),
-                SettingsStyle.row(L("Toggle shortcut"), shortcutButton)
+                SettingsStyle.row(L("Language"), language, symbol: "globe"),
+                SettingsStyle.row(L("Launch at login"), loginButton, detail: loginDetails, symbol: "power")
             ]),
-            hint,
             SettingsStyle.heading(L("Software Update")),
             SettingsStyle.group([
-                SettingsStyle.row(L("Automatically check for updates"), self.updater.automaticSwitch),
-                SettingsStyle.row(L("Vela updates"), self.updater.button, detail: self.updater.detail)
+                SettingsStyle.row(L("Current version"), currentVersionLabel, symbol: "info.circle"),
+                SettingsStyle.row(L("Automatically check for updates"), self.updater.automaticSwitch, symbol: "arrow.clockwise"),
+                SettingsStyle.row(L("Vela updates"), self.updater.button, detail: self.updater.detail, symbol: "arrow.down.circle")
             ]),
             SettingsStyle.heading(L("Resources")),
             SettingsStyle.group([
-                SettingsStyle.row(L("Project Link"), projectButton),
-                SettingsStyle.row(L("User Guide"), guideButton)
+                SettingsStyle.row(L("Project Link"), projectButton, symbol: "link"),
+                SettingsStyle.row(L("User Guide"), guideButton, symbol: "book")
             ]),
             SettingsStyle.heading(L("Reset")),
-            SettingsStyle.group([SettingsStyle.row(L("Reset settings"), resetButton)])
+            SettingsStyle.group([SettingsStyle.row(L("Reset settings"), resetButton, symbol: "arrow.counterclockwise")])
         ])
         let durationHeading = NSStackView(views: [NSTextField(labelWithString: L("Keep-awake duration")), NSView(), durationValueLabel])
         durationHeading.alignment = .centerY
         let keepAwake = SettingsPageView(.keepAwake, sections: [
-            SettingsStyle.heading(L("Keep-awake mode")),
             SettingsStyle.group([SettingsStyle.row(L("Keep-awake mode"), watchModeButton)]),
             SettingsStyle.heading(L("Timing")),
             SettingsStyle.group([SettingsStyle.block([durationHeading, durationBar]),
@@ -209,21 +205,22 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
                 detail: inputMonitoringStatus)]),
             SettingsStyle.note(L("Measures physical keyboard and mouse activity for the idle countdown. Unlimited mode does not require this permission."))
         ])
-        let agent = SettingsPageView(.agent, sections: [SettingsStyle.heading(L("Activity detection")), watchSettings.view])
+        let agent = SettingsPageView(.agent, sections: [watchSettings.view])
         let appearance = SettingsPageView(.appearance, sections: [
-            SettingsStyle.group([SettingsStyle.row(L("Appearance"), appearancePicker.view, alignment: .top)]),
+            SettingsStyle.group([SettingsStyle.row(L("Appearance"), appearancePicker.view)]),
             SettingsStyle.heading(L("Companion")),
-            SettingsStyle.group([SettingsStyle.row(L("Shape"), shapeButton), SettingsStyle.row(L("Expression"), moodButton)]),
-            SettingsStyle.group([SettingsStyle.block([sizeBar])]),
+            SettingsStyle.group([SettingsStyle.row(L("Shape"), shapeButton), SettingsStyle.row(L("Expression"), moodButton),
+                                 SettingsStyle.block([sizeBar])]),
             SettingsStyle.heading(L("Colors")),
             SettingsStyle.group([SettingsStyle.row(L("Awake colors"), paletteButton),
                                  SettingsStyle.row(L("Resting colors"), restPaletteButton),
                                  SettingsStyle.row(L("Color transition"), colorStyleButton)]),
             SettingsStyle.note(L("Drag the companion to move it. Hover to reveal controls. Settings save automatically."))
         ])
-        let remote = SettingsPageView(.remote, sections: [SettingsStyle.heading(L("Connection")), remoteSettings.view])
+        let remote = SettingsPageView(.remote, sections: [remoteSettings.view])
         navigationController = SettingsNavigationController(pages: [
-            .general: general, .keepAwake: keepAwake, .agent: agent, .appearance: appearance, .remote: remote
+            .general: general, .keepAwake: keepAwake, .agent: agent, .shortcuts: shortcuts.page,
+            .appearance: appearance, .remote: remote
         ])
         appearancePicker.onChange = { [weak self] in self?.window.appearance = nil }
         navigationController.onPageChange = { [weak self] page in
@@ -233,7 +230,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
                 || (responder as? NSTextView)?.isFieldEditor == true {
                 window.makeFirstResponder(nil)
             }
-            if recorder != nil && page != .general { finishRecording() }
+            if page != .shortcuts { shortcuts.finishRecording() }
             shapePopover.close(); moodPopover.close()
             palettePicker.popover.close(); restPalettePicker.popover.close()
         }
@@ -251,17 +248,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func showShortcutRecorder() {
-        navigationController.select(.general)
-        show()
-        if recorder == nil { recordShortcut() }
-    }
-
     func refresh() {
         refreshInputMonitoring()
         appearancePicker.refresh()
         remoteSettings.refresh()
-        shortcutButton.title = hotKey.shortcut?.display ?? L("Set shortcut…")
+        shortcuts.refresh()
         watchModeButton.selectItem(withTitle: watchModeTitle)
         refreshBlackoutRecovery()
         watchSettings.refresh()
@@ -284,7 +275,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         navigationController.refreshLanguage()
         refreshBlackoutRecovery()
         remoteSettings.refresh()
-        if recorder == nil { shortcutButton.title = hotKey.shortcut?.display ?? L("Set shortcut…") }
+        shortcuts.refresh()
         if case .minutes(let minutes) = wakeDuration { durationValueLabel.stringValue = Self.durationLabel(minutes) }
         else { durationValueLabel.stringValue = L("Unlimited") }
         refreshShape()
@@ -325,7 +316,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     @objc private func confirmReset() {
         let alert = NSAlert()
         alert.messageText = L("Reset to defaults?")
-        alert.informativeText = L("Reset the shortcut, duration, idle threshold, keep-awake mode, Agent settings, app appearance, companion size, shape, expression, effects, awake and resting colors, eye color, and position. Keep-awake and launch at login will be turned off.")
+        alert.informativeText = L("Reset shortcuts, duration, idle threshold, keep-awake mode, Agent settings, app appearance, companion size, shape, expression, effects, awake and resting colors, eye color, and position. Keep-awake and launch at login will be turned off.")
         alert.addButton(withTitle: L("Reset to defaults"))
         alert.addButton(withTitle: L("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -334,7 +325,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     }
 
     func resetToDefaults() throws {
-        finishRecording()
+        shortcuts.finishRecording()
         palettePicker.popover.close()
         restPalettePicker.popover.close()
         shapePopover.close()
@@ -405,6 +396,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     }
 
     func refreshLoginItem() {
+        loginHint.isHidden = loginItem.status == .notRegistered
         loginSettingsButton.isHidden = loginItem.status != .requiresApproval
         switch loginItem.status {
         case .enabled:
@@ -415,7 +407,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             loginHint.stringValue = L("Waiting for system approval. Allow Vela in Login Items settings.")
         case .notRegistered:
             loginButton.state = .off
-            loginHint.stringValue = L("You can open Vela manually when this is off.")
+            loginHint.stringValue = ""
         case .notFound:
             loginButton.state = .off
             loginHint.stringValue = L("Login item not registered. Enable it to register.")
@@ -432,6 +424,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             refreshLoginItem()
         } catch {
             refreshLoginItem()
+            loginHint.isHidden = false
             loginHint.stringValue = L("Setting failed: {0}", "\(L(error.localizedDescription))")
         }
     }
@@ -601,39 +594,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     @objc private func showPalettePicker() { palettePicker.toggle(attachedTo: paletteButton, preferredEdge: .maxX) }
     @objc private func showRestPalettePicker() { restPalettePicker.toggle(attachedTo: restPaletteButton, preferredEdge: .maxX) }
 
-    @objc private func recordShortcut() {
-        if recorder != nil { finishRecording(); return }
-        hotKey.suspended = true
-        shortcutButton.title = L("Press a shortcut…")
-        hint.stringValue = L("Include ⌘, ⌥, or ⌃. Esc cancels.")
-        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let consumed = MainActor.assumeIsolated {
-                guard let self else { return false }
-                if event.keyCode == 53 { self.finishRecording(); return true }
-                guard let candidate = Shortcut.from(event) else {
-                    self.hint.stringValue = L("Add a ⌘, ⌥, or ⌃ modifier.")
-                    return true
-                }
-                do {
-                    try self.hotKey.register(candidate)
-                    self.onShortcut?(candidate)
-                    self.finishRecording()
-                    self.hint.stringValue = L("Saved. The shortcut works across apps.")
-                } catch {
-                    self.hint.stringValue = L(error.localizedDescription)
-                }
-                return true
-            }
-            return consumed ? nil : event
-        }
-    }
-
-    func finishRecording() {
-        if let recorder { NSEvent.removeMonitor(recorder) }
-        recorder = nil
-        hotKey.suspended = false
-        refresh()
-        hint.stringValue = L("Click, then press a new shortcut. Esc cancels.")
+    func windowDidResignKey(_ notification: Notification) {
+        shortcuts.finishRecording()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -641,6 +603,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         restPalettePicker.popover.close()
         shapePopover.close()
         moodPopover.close()
-        finishRecording()
+        shortcuts.finishRecording()
     }
 }

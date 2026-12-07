@@ -15,12 +15,12 @@ Vela is a native macOS desktop companion that keeps your Mac available while you
 - **Agent watch:** detect Claude Code, Codex, Gemini CLI, Cursor Agent, Copilot CLI, Aider, OpenCode, and custom executable names. Choose working-agent detection or process-presence keep-awake, with an idle grace period and battery/thermal protection.
 - **Remote desktop:** connect with a WebRTC browser or the included **Vela Connect** Mac app. Select displays and streaming quality, send keyboard/mouse input and text, and use touch controls or desktop-switching gestures.
 - **Virtual displays:** create a remote display with custom resolution and HiDPI. Optionally turn off physical displays while working on the virtual display; local input, disconnection, and recovery handling restore them.
-- **Native settings:** five sidebar pages with compact grouped controls, a Liquid Glass navigation toolbar, and native switches and sliders. Choose Light, Dark, or Auto appearance; Auto follows the system. Accessibility preferences remain respected.
+- **Native settings:** six sidebar pages with compact grouped controls, a Liquid Glass navigation toolbar, and native switches and sliders. Choose Light, Dark, or Auto appearance. Auto follows the system. Accessibility preferences remain respected.
 - **English and Simplified Chinese:** English is the default regardless of system language. Change the native app in **Settings → General → Language**, Vela Connect in its toolbar, or the website using its language selector. Selections persist independently, and switching does not restart remote sessions.
 
 ## Updates
 
-Use **Check for Updates…** in the menu bar, or **Settings → General → Software Update**. Vela checks GitHub Releases once a day by default; automatic checks can be disabled. When a newer signed version is available, click **Install and Restart** to download, verify, install, and reopen Vela. Installing closes the bundled controller and disconnects remote sessions through the normal shutdown and display-recovery path. Manual keep-awake sessions do not resume.
+See **Current version** under **Settings → General → Software Update**. Check for a newer version there or select **Check for Updates…** in the menu bar. Vela checks GitHub Releases once a day by default, and you can turn automatic checks off. When a newer signed version is available, click **Install and Restart** to download, verify, install, and reopen Vela. Installing closes the bundled controller and disconnects remote sessions through the normal shutdown and display-recovery path. Manual keep-awake sessions do not resume.
 
 Automatic installation requires a writable app location outside a mounted disk image or App Translocation. ZIP downloads must match GitHub's SHA-256 digest, the current app's certificate-bound designated requirement, and the same signing certificate. Unsigned CI archives and releases signed with a different certificate require manual installation. The installer stages the replacement on the destination volume and restores the old app if replacement or the launch request fails. Vela Connect is updated as part of the main bundle.
 
@@ -87,13 +87,19 @@ The unsigned check output is `.build/offline-bundle/Vela.app`. Set `VELA_OUTPUT_
 
 ## Everyday use
 
-Vela starts with keep-awake off and the companion visible. Use the menu bar or hover over the companion to reveal keep-awake, Agent watch, mode, and Settings controls. The default global shortcut is **Control + Option + Command + K**.
+Vela starts with keep-awake off and the companion visible. Use the menu bar or hover over the companion to reveal keep-awake, Agent watch, mode, and Settings controls.
 
-Hover over the companion and click **Disconnect physical displays** to start a five-second countdown on each screen. The background fades from transparent to black as the numbers count down. Press **Esc** to cancel. You can keep using the keyboard and mouse without resetting the countdown.
+Open **Settings → Shortcuts** to set or clear global shortcuts. **Control + Option + Command + K** toggles keep-awake using the selected mode by default. You can also assign a shortcut to start keep-awake in each of the three modes, toggle Agent watch, or disconnect physical displays. **Start closed-lid keep-awake** selects closed-lid mode and starts it after any required administrator approval. The disconnect shortcut starts the same countdown as the menu command.
 
-When the countdown ends, Vela keeps the black cover in place while it prepares one temporary virtual display per physical display and disconnects the physical outputs. The desktop stays unlocked and awake. Once the physical outputs are disconnected, move the Mac’s mouse or trackpad, or press a key, to restore the original layout. This action requires **Input Monitoring** and works with remote access off. An authenticated remote controller can switch between the virtual displays while they are active.
+Choose **Disconnect physical displays** from the Vela menu in the menu bar or hover over the companion and click its blackout button. Each screen shows a five-second countdown. The background fades from transparent to black as the numbers count down. Press **Esc** to cancel. You can keep using the keyboard and mouse without resetting the countdown.
 
-Under **Settings → Awake → When restoring physical displays**, choose **Show desktop** (the default), **Show macOS lock screen**, or **Show Vela Privacy Screen**. The macOS lock option locks the current session before enabling the physical outputs. The Vela Privacy Screen covers the physical displays while keeping the macOS session, virtual displays, and remote video active. Click **Unlock Physical Displays…** to verify with Touch ID or your Mac password through the macOS prompt. Vela pauses remote keyboard and mouse input until the original display layout is restored. The selection applies when you next start a blackout.
+When the countdown ends, Vela keeps the black cover in place while it prepares one temporary virtual display per physical display and disconnects the physical outputs. The desktop stays unlocked and awake. Once the physical outputs are disconnected, move the Mac’s mouse or trackpad, or press a key, to start recovery. This action requires **Input Monitoring** and works with remote access off. An authenticated remote controller can switch between the virtual displays while they are active.
+
+In **Settings → Awake → When restoring physical displays**, choose what appears on the physical screens. The selection applies when you next start a blackout.
+
+- **Show desktop** restores the original display layout and shows the desktop. This is the default.
+- **Show macOS lock screen** locks the session before reconnecting the physical displays and uses a black transition while the layout is restored. Unlock the Mac as usual.
+- **Show Vela Privacy Screen** covers the physical displays while macOS stays unlocked and the virtual displays and remote video remain active. Click **Unlock Physical Displays…** and verify with Touch ID or your Mac login password. Remote keyboard and mouse input is paused until the original display layout is restored. If Vela cannot show the privacy screen, recovery falls back to the macOS lock screen.
 
 The Vela Privacy Screen is an application window. An abnormal exit can expose desktop content before the recovery watchdog locks macOS. Use **Show macOS lock screen** for system-level locking.
 

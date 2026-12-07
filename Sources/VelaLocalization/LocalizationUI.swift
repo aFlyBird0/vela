@@ -47,7 +47,9 @@ public enum LocalizationUI {
         } else if let popup = view as? NSPopUpButton {
             refresh(popup.menu)
         } else if let button = view as? NSButton {
-            button.title = L(button.title)
+            let title = L(button.title)
+            // Reassigning an empty title can reset an image-only button's layout.
+            if title != button.title { button.title = title }
         } else if let segmented = view as? NSSegmentedControl {
             for index in 0..<segmented.segmentCount {
                 if let label = segmented.label(forSegment: index) { segmented.setLabel(L(label), forSegment: index) }

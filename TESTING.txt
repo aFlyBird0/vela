@@ -16,11 +16,12 @@ hotkey registration, remote listener, or real login-item changes):
   .build/debug/Vela --settings-review --settings-appearance light -velaLanguage en
   .build/debug/Vela --settings-review --settings-appearance dark -velaLanguage zh-Hans
   .build/debug/Vela --settings-review --settings-appearance contrast-dark --settings-opaque
-Use --settings-page general|keepAwake|agent|appearance|remote to select a page.
+Use --settings-page general|keepAwake|agent|shortcuts|appearance|remote to select a page.
 Language changes in this review window are process-only. Close the review window
-before launching another review. Check all five pages at minimum window size,
-native slider keyboard access, navigation history, and both languages. There is
-no settings search field. Chinese navigation titles each contain two characters.
+before launching another review. Check all six pages at minimum window size and
+in a wide window. The groups should stay centered with consistent insets, and
+controls should fit in both languages. Check native slider keyboard access and
+navigation history. Chinese navigation titles each contain two characters.
 
 The native self-test briefly creates real IOKit power assertions and test windows,
 then releases them. It uses isolated preferences, remote settings, and login-item
@@ -110,6 +111,9 @@ Intrusive live tests are not routine validation:
   timeout. Provide real local input after the physical outputs disconnect.
 - For companion blackout acceptance, use the signed app with Input Monitoring
   granted. Hover over the companion and choose Disconnect physical displays.
+  Repeat from the Vela menu in the menu bar with the companion hidden. Verify the
+  menu item is unavailable during the countdown and becomes available on cancel.
+  Repeat with the configured global shortcut while another application is active.
   Verify the five-second translucent countdown on every screen. Keyboard and
   mouse input must continue reaching applications without restarting or cancelling
   the countdown. Escape cancels it and keeps physical displays connected.

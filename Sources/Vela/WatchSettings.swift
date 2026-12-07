@@ -18,7 +18,6 @@ final class WatchSettingsController: NSObject, NSTextFieldDelegate {
         let root = view
         root.orientation = .vertical
         root.alignment = .leading
-        root.spacing = 10
         for value in [1, 2, 3, 5, 10, 15] {
             grace.addItem(withTitle: L("{0} minutes", "\(value)"))
             grace.lastItem?.representedObject = value
@@ -49,15 +48,12 @@ final class WatchSettingsController: NSObject, NSTextFieldDelegate {
         }
         hint.textColor = .secondaryLabelColor; hint.font = .systemFont(ofSize: 11)
         hint.stringValue = L("Only this Mac's current user is monitored. Remote and container agents aren't detected.")
-        for section in [
+        SettingsStyle.addSections([
             SettingsStyle.group([SettingsStyle.row(L("Activity detection"), activity),
                                  SettingsStyle.row(L("Agent idle grace"), grace),
                                  SettingsStyle.row(L("Stop on low battery"), battery)]),
             SettingsStyle.group([SettingsStyle.row(L("Custom agents"), agents)]), hint
-        ] {
-            root.addArrangedSubview(section)
-            section.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-        }
+        ], to: root)
         refresh()
     }
 

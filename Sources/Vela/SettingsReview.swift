@@ -28,7 +28,7 @@ final class SettingsReview: NSObject, NSApplicationDelegate {
             directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
             let files = RemoteFiles(directory: directory)
             try files.save(RemoteConfiguration())
-            settings = SettingsController(hotKey: HotKey(), pet: pet,
+            settings = SettingsController(hotKey: HotKey(defaults: defaults), pet: pet,
                 watchSettings: WatchSettingsController(defaults: defaults), loginItem: SettingsReviewLoginItem(),
                 remoteSettings: RemoteSettingsController(files: files), appearanceDefaults: defaults)
             // Use -velaLanguage en / zh-Hans for process-only language previews.

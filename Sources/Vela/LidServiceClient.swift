@@ -3,18 +3,32 @@ import Foundation
 import Darwin
 import LidServiceShared
 
+@MainActor
+protocol LidSessionControlling {
+    var isHeld: Bool { get }
+    var isAuthorized: Bool { get }
+    var hasSession: Bool { get }
+    var lastMessage: String { get }
+    func open() async -> Bool
+    func heartbeat() async -> Bool
+    func close() async -> Bool
+    func disconnect()
+    func disconnectAndConfirmRestored() async -> Bool
+}
+
 /// One administrator-approved lid session. A detached root watchdog restores
 /// normal sleep when this process exits or the session directory is removed.
 @MainActor
-final class LidServiceClient {
+final class LidServiceClient: LidSessionControlling {
     private var sessionDirectory: URL?
+    private var pendingDirectory: URL?
     private var watchdogPID: Int32?
     private var watchdogBirth: String?
     private var authorizationProcess: Process?
     private var changedSetting = false
     private(set) var isHeld = false
     private(set) var lastMessage = L("Not enabled")
-    var hasSession: Bool { sessionDirectory != nil || isHeld }
+    var hasSession: Bool { pendingDirectory != nil || sessionDirectory != nil || isHeld }
     var hasPendingAuthorization: Bool { authorizationProcess?.isRunning == true }
 
     // Authorization is requested by macOS for each new session, not installed up front.
@@ -22,7 +36,12 @@ final class LidServiceClient {
 
     func open() async -> Bool {
         guard !hasSession else { return isHeld }
-        guard let original = await readDisabled() else {
+        let directory = URL(fileURLWithPath: "/tmp/vela-lid-\(getuid())-\(UUID().uuidString)")
+        pendingDirectory = directory
+        defer { if pendingDirectory == directory { pendingDirectory = nil } }
+        let currentSetting = await readDisabled()
+        guard pendingDirectory == directory else { return false }
+        guard let original = currentSetting else {
             lastMessage = L("Unable to read current closed-lid sleep settings")
             return false
         }
@@ -33,7 +52,6 @@ final class LidServiceClient {
             return true
         }
 
-        let directory = URL(fileURLWithPath: "/tmp/vela-lid-\(getuid())-\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
@@ -47,15 +65,32 @@ final class LidServiceClient {
         let command = LidWatchdogCommand.make(pid: pid, directory: directory)
         let prompt = L("Vela will temporarily run /usr/bin/pmset -a disablesleep 1 and restore normal sleep when this closed-lid session ends or Vela quits.")
         let script = "do shell script \"\(command)\" with prompt \"\(prompt)\" with administrator privileges"
+        // The watchdog checks the lease when the administrator dialog is accepted.
+        // Keep it current while authorization is pending, without changing power settings.
+        let leaseTask = Task {
+            while !Task.isCancelled && pendingDirectory == directory {
+                do {
+                    try await Task.sleep(for: .seconds(5))
+                    try Task.checkCancellation()
+                    guard pendingDirectory == directory else { return }
+                    try LidWatchdogCommand.refreshLease(in: directory)
+                } catch { return }
+            }
+        }
+        defer { leaseTask.cancel() }
         let result = await runAuthorization(script)
+        guard pendingDirectory == directory else { return false }
         let watchdog = Int32(result.output.trimmingCharacters(in: .whitespacesAndNewlines))
         let leaseReady = (try? LidWatchdogCommand.refreshLease(in: directory)) != nil
         var watchdogIdentity: String?
         if let watchdog, watchdog > 0 {
             watchdogIdentity = await Self.watchdogIdentity(pid: watchdog, directory: directory)
         }
-        guard result.ok, let watchdog, watchdog > 0, leaseReady,
-              await readDisabled() == true, let watchdogIdentity else {
+        let confirmed = result.ok && watchdogIdentity != nil && leaseReady
+        let sleepDisabled = confirmed ? await readDisabled() : nil
+        guard pendingDirectory == directory else { return false }
+        guard confirmed, sleepDisabled == true, let watchdog, let watchdogIdentity else {
+            pendingDirectory = nil
             try? FileManager.default.removeItem(at: directory)
             if await readDisabled() == true {
                 _ = await runAuthorization("do shell script \"/usr/bin/pmset -a disablesleep 0\" with administrator privileges")
@@ -130,6 +165,8 @@ final class LidServiceClient {
     func disconnect() {
         if authorizationProcess?.isRunning == true { authorizationProcess?.terminate() }
         authorizationProcess = nil
+        if let pendingDirectory { try? FileManager.default.removeItem(at: pendingDirectory) }
+        pendingDirectory = nil
         if let sessionDirectory { try? FileManager.default.removeItem(at: sessionDirectory) }
         sessionDirectory = nil
         watchdogPID = nil
@@ -139,7 +176,8 @@ final class LidServiceClient {
     }
 
     func disconnectAndConfirmRestored() async -> Bool {
-        let needsCheck = changedSetting || authorizationProcess != nil || sessionDirectory != nil
+        let pendingLeaseExists = pendingDirectory.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let needsCheck = changedSetting || authorizationProcess != nil || pendingLeaseExists || sessionDirectory != nil
         disconnect()
         guard needsCheck else { return true }
         for _ in 0..<25 {

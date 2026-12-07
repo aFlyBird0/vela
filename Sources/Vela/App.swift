@@ -4,7 +4,7 @@ import RemoteRTC
 import RemoteServer
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let defaults: UserDefaults
     let power = PowerController()
     var powerSourceObserver: PowerSourceChangeObserver?
@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var wakeTimer: Timer?
     let physicalInput = PhysicalInputMonitor()
     let agentMonitor = AgentMonitor()
-    let lidClient = LidServiceClient()
+    let lidClient: any LidSessionControlling
     var duty = DutyEngine()
     static let keepAwakeModeKey = "keepAwakeMode"
     var keepAwakeMode: KeepAwakeMode
@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var latestAgents = AgentReport(entries: [])
     private var watchTimer: Timer?
     private var watchTickInFlight = false
-    let hotKey = HotKey()
+    let hotKey: HotKey
     var pet: PetController!
     var settings: SettingsController!
     var watchSettings: WatchSettingsController!
@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let activityModeItem = NSMenuItem()
     let watchDetailItem = NSMenuItem()
     let watchModeItem = NSMenuItem()
+    let blackoutItem = NSMenuItem()
     private let updateItem = NSMenuItem()
     private var updater: AppUpdater!
     private var applicationIcon: NSImage?
@@ -46,9 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var blackoutPrivacyScreen: BlackoutPrivacyScreen?
     private var terminationSignals: [DispatchSourceSignal] = []
 
-    init(defaults: UserDefaults = .standard, remoteSettings: RemoteSettingsController? = nil) {
+    init(defaults: UserDefaults = .standard, remoteSettings: RemoteSettingsController? = nil,
+         lidClient: any LidSessionControlling = LidServiceClient()) {
         injectedRemoteSettings = remoteSettings
         self.defaults = defaults
+        self.lidClient = lidClient
+        hotKey = HotKey(defaults: defaults)
         keepAwakeMode = Self.savedMode(from: defaults)
         wakeDuration = WakeDuration.load(from: defaults)
         idleThreshold = IdleThreshold.load(from: defaults)
@@ -125,10 +129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.onDuration = { [weak self] duration in self?.setWakeDuration(duration) ?? false }
         settings.onIdleThreshold = { [weak self] threshold in self?.setIdleThreshold(threshold) }
         settings.onWatchMode = { [weak self] mode in self?.activateWatchMode(mode) }
-        settings.onShortcut = { [weak self] shortcut in
-            if let data = try? JSONEncoder().encode(shortcut) { self?.defaults.set(data, forKey: "shortcut") }
-            self?.updateMenu()
-        }
         settings.onReset = { [weak self] in try self?.resetSettings() }
         Task {
             await agentMonitor.setCustomNames(WatchSettingsController.customAgents(from: defaults))
@@ -171,6 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchModeItem.title = L("Keep-awake mode")
         watchModeItem.submenu = modes
         menu.addItem(watchModeItem)
+        blackoutItem.title = L("Disconnect physical displays")
+        blackoutItem.target = self
+        blackoutItem.action = #selector(beginCompanionBlackout)
+        menu.addItem(blackoutItem)
         menu.addItem(.separator())
         let settingsItem = NSMenuItem(title: L("Settings…"), action: #selector(showSettings), keyEquivalent: ",")
         settingsItem.target = self
@@ -226,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
         NSApp.mainMenu = mainMenu
-        hotKey.onPress = { [weak self] in self?.toggle() }
+        hotKey.onPress = { [weak self] action in self?.performShortcut(action) }
         physicalInput.onPhysicalInput = { [weak self] in
             guard let self, self.power.isEnabled else { return }
             if self.idleTimer.recordPhysicalInput(at: ProcessInfo.processInfo.systemUptime) {
@@ -234,10 +238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.updateMenu()
             }
         }
-        let saved = defaults.data(forKey: "shortcut")
-            .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .initial
-        do { try hotKey.install(); try hotKey.register(saved) }
-        catch { settings.hint.stringValue = L(error.localizedDescription) }
+        do { try hotKey.start() }
+        catch { settings.shortcuts.hint.stringValue = L(error.localizedDescription) }
         updateMenu()
 
         observe(.default, Localization.didChange) { [weak self] in
@@ -310,24 +312,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stopWakeCountdown()
             applyDutyEffects(duty.select(.off, mode: keepAwakeMode, observation: watchObservation()))
         } else {
-            if wakeDuration.interval != nil && !physicalInput.start(requestPermission: true) {
-                showInputMonitorError()
+            startManualKeepAwake(using: keepAwakeMode)
+            return
+        }
+        updateMenu()
+    }
+
+    private func performShortcut(_ action: ShortcutAction) {
+        guard !terminationPending else { return }
+        switch action {
+        case .toggleKeepAwake: toggle()
+        case .keepDisplayAwake: startManualKeepAwake(using: .display)
+        case .keepSystemAwake: startManualKeepAwake(using: .system)
+        case .keepLidAwake: startManualKeepAwake(using: .lid)
+        case .toggleAgentWatch: toggleAgentWatch()
+        case .disconnectDisplays: beginCompanionBlackout()
+        }
+    }
+
+    private func startManualKeepAwake(using mode: KeepAwakeMode) {
+        if duty.source == .manual && duty.phase != .fault {
+            if keepAwakeMode != mode || (duty.phase == .manual && duty.effectiveMode != mode) {
+                activateWatchMode(mode)
+            } else if duty.phase == .manual {
+                applyDutyEffects(duty.tick(watchObservation()))
                 updateMenu()
+            }
+            return
+        }
+        if wakeDuration.interval != nil && !physicalInput.start(requestPermission: true) {
+            showInputMonitorError()
+            updateMenu()
+            return
+        }
+        if keepAwakeMode != mode { saveWatchMode(mode) }
+        do {
+            if mode == .lid {
+                startLidManualSession()
                 return
             }
-            do {
-                if keepAwakeMode == .lid {
-                    startLidManualSession()
-                    return
-                }
-                try power.enable(keepAwakeMode)
-                idleTimer.arm(at: ProcessInfo.processInfo.systemUptime)
-                startWakeTimer()
-                applyDutyEffects(duty.select(.manual, mode: keepAwakeMode, observation: watchObservation()))
-                refreshWakeCountdown()
-            }
-            catch { physicalInput.stop(); showError(L(error.localizedDescription)) }
+            try power.enable(mode)
+            idleTimer.arm(at: ProcessInfo.processInfo.systemUptime)
+            startWakeTimer()
+            applyDutyEffects(duty.select(.manual, mode: mode, observation: watchObservation()))
+            refreshWakeCountdown()
         }
+        catch { physicalInput.stop(); showError(L(error.localizedDescription)) }
         updateMenu()
     }
 
@@ -372,12 +402,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func activateWatchMode(_ mode: KeepAwakeMode) {
-        keepAwakeMode = mode
-        defaults.set(mode.rawValue, forKey: Self.keepAwakeModeKey)
+        saveWatchMode(mode)
         if duty.source != .off {
             applyDutyEffects(duty.select(duty.source, mode: mode, observation: watchObservation()))
         }
         updateMenu()
+    }
+
+    private func saveWatchMode(_ mode: KeepAwakeMode) {
+        keepAwakeMode = mode
+        defaults.set(mode.rawValue, forKey: Self.keepAwakeModeKey)
     }
 
     @discardableResult func setWakeDuration(_ duration: WakeDuration) -> Bool {
@@ -517,8 +551,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     let ok = await self.lidClient.open()
                     self.lidOperationInFlight = false
-                    if ok { self.applyDutyEffects(self.duty.tick(self.watchObservation())) }
-                    else { self.applyDutyEffects(self.duty.fail(self.lidClient.lastMessage, observation: self.watchObservation())) }
+                    guard !self.terminationPending else { return }
+                    if ok || self.duty.effectiveMode != .lid || !self.duty.phase.holdsAssertion {
+                        self.applyDutyEffects(self.duty.tick(self.watchObservation()))
+                    } else {
+                        let message = self.lidClient.lastMessage
+                        self.applyDutyEffects(self.duty.fail(message, observation: self.watchObservation()))
+                        if self.duty.source == .manual { self.showError(L(message)) }
+                    }
                     self.updateMenu()
                 }
                 return
@@ -589,6 +629,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .thermalPaused: watchDetailItem.title = L("Device overheating · Watch paused")
         case .lowBatteryStopped: watchDetailItem.title = L("Low battery · Watch ended")
         case .fault: watchDetailItem.title = L("Watch fault · {0}", "\(L(duty.faultReason ?? "Check Settings"))")
+        case .manual where lidOperationInFlight && duty.effectiveMode == .lid && !lidClient.isHeld:
+            watchDetailItem.title = L("Waiting for administrator approval for closed-lid keep-awake…")
         case .manual: watchDetailItem.title = power.isActuallyHeld() ? L("Manual keep-awake") : L("Enabling keep-awake…")
         case .off: watchDetailItem.title = L("Watch is off")
         }
@@ -650,9 +692,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showSettings() { settings.show() }
 
-    private func beginCompanionBlackout() {
-        guard let service = remoteRuntime?.service, !terminationPending, companionBlackoutTask == nil,
-              !service.companionBlackoutActive else { return }
+    private var canBeginCompanionBlackout: Bool {
+        !terminationPending && companionBlackoutTask == nil && remoteRuntime?.service.companionBlackoutActive == false
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item !== blackoutItem || canBeginCompanionBlackout
+    }
+
+    @objc private func beginCompanionBlackout() {
+        guard canBeginCompanionBlackout, let service = remoteRuntime?.service else { return }
         if PhysicalDisplayBlackout.isAvailable && VirtualDisplay.isAvailable && !PhysicalDisplayBlackout.canObserveLocalInput {
             if !CGRequestListenEventAccess() {
                 SettingsPrivacy.open("Privacy_ListenEvent")
@@ -710,8 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func resetSettings() throws {
         try settings.remoteSettings.reset()
-        try hotKey.register(.initial)
-        defaults.removeObject(forKey: "shortcut")
+        try hotKey.reset()
         power.disable()
         stopWakeCountdown()
         applyDutyEffects(duty.select(.off, mode: .display, observation: watchObservation()))
@@ -810,7 +858,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchTimer?.invalidate()
         watchTimer = nil
         updater?.stop()
-        settings?.finishRecording()
+        settings?.shortcuts.finishRecording()
         hotKey.stop()
         lidClient.disconnect()
         power.disable()

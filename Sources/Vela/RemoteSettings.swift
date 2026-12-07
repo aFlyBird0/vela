@@ -41,7 +41,7 @@ final class RemoteSettingsController: NSObject {
         self.files = files
         self.service = service
         super.init()
-        view.orientation = .vertical; view.alignment = .leading; view.spacing = 10
+        view.orientation = .vertical; view.alignment = .leading
         enabledButton.setAccessibilityLabel(L("Enable local network remote control"))
         enabledButton.target = self; enabledButton.action = #selector(toggle)
         authenticationButton.addItems(withTitles: [L("Custom password"), L("macOS account")])
@@ -87,10 +87,8 @@ final class RemoteSettingsController: NSObject {
         cloudButton.target = self; cloudButton.action = #selector(configureCloud)
         pairButton.target = self; pairButton.action = #selector(allowPairing)
         relayButton.target = self; relayButton.action = #selector(checkRelay)
-        for section in [
-            SettingsStyle.group([SettingsStyle.row(L("Internet access"), cloudButton),
-                                 SettingsStyle.row(L("Vela Connect pairing"), pairButton), SettingsStyle.row(L("Relay"), relayButton),
-                                 SettingsStyle.block([cloudStatus])]),
+        SettingsStyle.addSections([
+            SettingsStyle.heading(L("Connection")),
             SettingsStyle.group([SettingsStyle.row(L("Remote control"), enabledButton),
                                  SettingsStyle.block([statusLabel, addressLabel, connections]),
                                  SettingsStyle.row(L("Native controller"), viewer)]),
@@ -102,19 +100,21 @@ final class RemoteSettingsController: NSObject {
             SettingsStyle.note(L("All interfaces allows LAN and VPN connections. Use this Mac's actual connection address.")),
             SettingsStyle.group([SettingsStyle.row(L("Automatic private connection"), privacyButton),
                                  SettingsStyle.block([privacyLabel])]),
+            SettingsStyle.heading(L("Internet access")),
+            SettingsStyle.group([SettingsStyle.row(L("Cloud signaling"), cloudButton),
+                                 SettingsStyle.row(L("Vela Connect pairing"), pairButton), SettingsStyle.row(L("Relay"), relayButton),
+                                 SettingsStyle.block([cloudStatus])]),
             SettingsStyle.heading(L("Permissions")),
             SettingsStyle.group([SettingsStyle.row(SettingsPrivacy.controlTitle, permissionButton,
                                     detail: permissionLabel),
                                  SettingsStyle.row(L("Sessions"), disconnectButton)]),
             SettingsStyle.note(L("Allows remote keyboard and mouse control. Screen Recording is also required to share the desktop.")),
+            SettingsStyle.heading(L("Certificates")),
             SettingsStyle.group([SettingsStyle.block([certificateLabel]),
                                  SettingsStyle.row(L("Certificate"), trust),
                                  SettingsStyle.row(L("Public certificate"), export)]),
             errorLabel, helpLabel
-        ] {
-            view.addArrangedSubview(section)
-            section.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
-        }
+        ], to: view)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
