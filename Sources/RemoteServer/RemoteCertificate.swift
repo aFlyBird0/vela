@@ -43,6 +43,10 @@ public enum RemoteCertificate {
         let der = try run(["x509", "-in", files.certificateURL.path, "-outform", "DER"])
         return RemoteSecurity.hash(der)
     }
+    static func publicKeyFingerprint(files: RemoteFiles) throws -> String {
+        let key = try run(["x509", "-in", files.certificateURL.path, "-noout", "-pubkey"])
+        return RemoteSecurity.hash(key)
+    }
     private static func run(_ arguments: [String]) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")

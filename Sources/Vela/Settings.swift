@@ -4,6 +4,8 @@ import ServiceManagement
 
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
+    private static let projectURL = URL(string: "https://github.com/aiomni/vela")!
+
     let window: NSWindow
     let shortcutButton = NSButton()
     let languagePicker = LanguagePicker()
@@ -19,6 +21,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     let inputMonitoringButton = NSButton(title: L("Open settings…"), target: nil, action: nil)
     private let inputMonitoringStatus = SettingsStyle.note("")
     let watchModeButton = NSPopUpButton()
+    let blackoutRecoveryButton = NSPopUpButton()
     let sizeBar = PetSizeProgressBar()
     let loginButton = SettingsStyle.compactSwitch()
     let loginHint = NSTextField(wrappingLabelWithString: "")
@@ -40,6 +43,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private let hotKey: HotKey
     private let pet: PetController
     private let watchSettings: WatchSettingsController
+    private let defaults: UserDefaults
     private var wakeDuration: WakeDuration
     private var idleThreshold: IdleThreshold
     var watchMode: KeepAwakeMode = .display {
@@ -59,6 +63,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
          remoteSettings injectedRemoteSettings: RemoteSettingsController? = nil,
          appearanceDefaults: UserDefaults = .standard, updater: AppUpdater? = nil) {
         self.updater = updater ?? AppUpdater(defaults: appearanceDefaults)
+        defaults = appearanceDefaults
         appearancePicker = AppearancePreferencesController(defaults: appearanceDefaults)
         self.remoteSettings = injectedRemoteSettings ?? RemoteSettingsController()
         self.hotKey = hotKey
@@ -113,6 +118,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         watchModeButton.target = self
         watchModeButton.action = #selector(watchModeChanged)
         watchModeButton.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        blackoutRecoveryButton.target = self
+        blackoutRecoveryButton.action = #selector(blackoutRecoveryChanged)
+        for option in BlackoutRecoveryPreference.allCases {
+            blackoutRecoveryButton.addItem(withTitle: option.title)
+            blackoutRecoveryButton.lastItem?.representedObject = option.rawValue
+        }
+        refreshBlackoutRecovery()
         sizeBar.size = pet.petSize
         sizeBar.onChange = { [weak self] in self?.sizeChanged($0) }
         sizeBar.heightAnchor.constraint(equalToConstant: 58).isActive = true
@@ -153,6 +165,12 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         language.widthAnchor.constraint(equalToConstant: 190).isActive = true
         let loginDetails = NSStackView(views: [loginHint, loginSettingsButton])
         loginDetails.orientation = .vertical; loginDetails.alignment = .leading; loginDetails.spacing = 4
+        let projectButton = NSButton(title: L("Open on GitHub"), target: self, action: #selector(openProject))
+        let guideButton = NSButton(title: L("Read Guide"), target: self, action: #selector(openUserGuide))
+        for button in [projectButton, guideButton] {
+            button.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
+            button.imagePosition = .imageTrailing
+        }
         let general = SettingsPageView(.general, sections: [
             SettingsStyle.heading(L("Preferences")),
             SettingsStyle.group([
@@ -165,6 +183,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             SettingsStyle.group([
                 SettingsStyle.row(L("Automatically check for updates"), self.updater.automaticSwitch),
                 SettingsStyle.row(L("Vela updates"), self.updater.button, detail: self.updater.detail)
+            ]),
+            SettingsStyle.heading(L("Resources")),
+            SettingsStyle.group([
+                SettingsStyle.row(L("Project Link"), projectButton),
+                SettingsStyle.row(L("User Guide"), guideButton)
             ]),
             SettingsStyle.heading(L("Reset")),
             SettingsStyle.group([SettingsStyle.row(L("Reset settings"), resetButton)])
@@ -179,6 +202,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
                                  SettingsStyle.row(L("Custom duration"), durationControls),
                                  SettingsStyle.row(L("Count down after idle"), idleControls)]),
             durationHint, idleHint,
+            SettingsStyle.heading(L("Display blackout")),
+            SettingsStyle.group([SettingsStyle.row(L("When restoring physical displays"), blackoutRecoveryButton)]),
             SettingsStyle.heading(L("Permissions")),
             SettingsStyle.group([SettingsStyle.row(L("Input Monitoring"), inputMonitoringButton,
                 detail: inputMonitoringStatus)]),
@@ -238,6 +263,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         remoteSettings.refresh()
         shortcutButton.title = hotKey.shortcut?.display ?? L("Set shortcut…")
         watchModeButton.selectItem(withTitle: watchModeTitle)
+        refreshBlackoutRecovery()
         watchSettings.refresh()
         refreshDuration()
         idleField.stringValue = String(idleThreshold.minutes)
@@ -256,6 +282,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         refreshInputMonitoring()
         appearancePicker.refresh()
         navigationController.refreshLanguage()
+        refreshBlackoutRecovery()
         remoteSettings.refresh()
         if recorder == nil { shortcutButton.title = hotKey.shortcut?.display ?? L("Set shortcut…") }
         if case .minutes(let minutes) = wakeDuration { durationValueLabel.stringValue = Self.durationLabel(minutes) }
@@ -278,6 +305,21 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
               let mode = KeepAwakeMode(rawValue: raw) else { return }
         watchMode = mode
         onWatchMode?(mode)
+    }
+
+    private func refreshBlackoutRecovery() {
+        let selection = BlackoutRecoveryPreference.load(from: defaults)
+        for (index, option) in BlackoutRecoveryPreference.allCases.enumerated() {
+            blackoutRecoveryButton.item(at: index)?.title = option.title
+            if option == selection { blackoutRecoveryButton.selectItem(at: index) }
+        }
+        blackoutRecoveryButton.setAccessibilityLabel(L("When restoring physical displays"))
+    }
+
+    @objc private func blackoutRecoveryChanged() {
+        guard let raw = blackoutRecoveryButton.selectedItem?.representedObject as? String,
+              let option = BlackoutRecoveryPreference(rawValue: raw) else { return }
+        defaults.set(option.rawValue, forKey: BlackoutRecoveryPreference.key)
     }
 
     @objc private func confirmReset() {
@@ -395,6 +437,15 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     }
 
     @objc private func openLoginSettings() { loginItem.openSettings() }
+
+    @objc private func openProject() {
+        NSWorkspace.shared.open(Self.projectURL)
+    }
+
+    @objc private func openUserGuide() {
+        let filename = Localization.language == .simplifiedChinese ? "README.zh-CN.md" : "README.md"
+        NSWorkspace.shared.open(Self.projectURL.appending(path: "blob/main/\(filename)"))
+    }
     private func refreshInputMonitoring() {
         inputMonitoringStatus.stringValue = CGPreflightListenEventAccess() ? L("Granted") : L("Not granted")
     }

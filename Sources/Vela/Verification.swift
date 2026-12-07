@@ -1063,6 +1063,17 @@ func verifyVela() throws {
     precondition(settings.navigationController.pages.values.allSatisfy { $0.scroll.documentView?.isFlipped == true })
     precondition(settings.watchModeButton.itemTitles.count == 3)
     precondition(settings.watchModeButton.window === settings.window)
+    let recovery = settings.blackoutRecoveryButton
+    precondition(recovery.selectedItem?.representedObject as? String == BlackoutRecoveryPreference.desktop.rawValue)
+    precondition(recovery.itemArray.compactMap { $0.representedObject as? String } ==
+                 BlackoutRecoveryPreference.allCases.map(\.rawValue))
+    for choice in [BlackoutRecoveryPreference.systemLockScreen, .privacyScreen] {
+        recovery.selectItem(at: recovery.indexOfItem(withRepresentedObject: choice.rawValue))
+        precondition(NSApp.sendAction(recovery.action!, to: recovery.target, from: recovery))
+        settings.refreshLocalizedState()
+        precondition(BlackoutRecoveryPreference.load(from: defaults) == choice &&
+                     recovery.selectedItem?.representedObject as? String == choice.rawValue)
+    }
     precondition(settings.colorStyleButton.alignment == .right)
     let restingPickerPreview = PalettePickerController(pet: delegate.pet, target: .resting)
     restingPickerPreview.view.layoutSubtreeIfNeeded()
@@ -1103,7 +1114,8 @@ func verifyVela() throws {
     let navigation = settings.navigationController!
     let pageControls: [SettingsPage: [NSView]] = [
         .general: [settings.languagePicker, settings.loginButton, settings.shortcutButton, settings.resetButton],
-        .keepAwake: [settings.durationBar, settings.durationField, settings.idleField, settings.watchModeButton],
+        .keepAwake: [settings.durationBar, settings.durationField, settings.idleField, settings.watchModeButton,
+                     settings.blackoutRecoveryButton],
         .agent: [visualWatchSettings.grace, visualWatchSettings.activity, visualWatchSettings.battery, visualWatchSettings.agents],
         .appearance: [settings.appearancePicker.view, settings.sizeBar, settings.shapeButton, settings.moodButton, settings.paletteButton, settings.restPaletteButton]
     ]
@@ -1241,6 +1253,7 @@ func verifyVela() throws {
     delegate.toggle()
     precondition(delegate.power.isEnabled)
     try settings.resetToDefaults()
+    precondition(BlackoutRecoveryPreference.load(from: defaults) == .desktop)
     precondition(login.status == .notRegistered && settings.loginButton.state == .off)
     precondition(!delegate.power.isEnabled && delegate.wakeDeadline == nil)
     precondition(delegate.wakeDuration == .unlimited && settings.durationBar.duration == .unlimited)

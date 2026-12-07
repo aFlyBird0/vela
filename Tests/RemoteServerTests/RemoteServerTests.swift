@@ -9,6 +9,34 @@ import CoreVideo
 @testable import RemoteServer
 
 final class RemoteServerTests: XCTestCase {
+    func testCompanionLockRecoveryRequiresAProtectedSession() {
+        XCTAssertFalse(BlackoutLayout.companionLockAllowsRestore(
+            .init(available: true, onConsole: true, loginDone: true, locked: false)))
+        XCTAssertTrue(BlackoutLayout.companionLockAllowsRestore(
+            .init(available: true, onConsole: true, loginDone: true, locked: true)))
+        XCTAssertTrue(BlackoutLayout.companionLockAllowsRestore(
+            .init(available: true, onConsole: false, loginDone: true, locked: false)))
+        XCTAssertFalse(BlackoutLayout.companionLockAllowsRestore(
+            .init(available: false, onConsole: false, loginDone: false, locked: true)))
+    }
+
+    func testCompanionPrivacyRecoveryRequiresVerificationOrSystemLock() throws {
+        func layout(lock: Bool, authentication: Bool) throws -> BlackoutLayout {
+            let data = Data("""
+            {"owner":123,"virtualID":2,"displays":[],"replacements":[1,2],
+             "lockBeforeRestore":\(lock),"localAuthentication":\(authentication)}
+            """.utf8)
+            return try JSONDecoder().decode(BlackoutLayout.self, from: data)
+        }
+        let privacy = try layout(lock: false, authentication: true)
+        XCTAssertTrue(privacy.requiresCompanionLock(showDesktop: false))
+        XCTAssertFalse(privacy.requiresCompanionLock(showDesktop: true))
+        let systemLock = try layout(lock: true, authentication: false)
+        XCTAssertTrue(systemLock.requiresCompanionLock(showDesktop: false))
+        XCTAssertTrue(systemLock.requiresCompanionLock(showDesktop: true))
+        XCTAssertFalse(try layout(lock: false, authentication: false).requiresCompanionLock(showDesktop: false))
+    }
+
     func testBlackoutRestoresOnlyWhenActiveForPhysicalInput() {
         let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 0, keyDown: true)!
         event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
@@ -48,6 +76,7 @@ final class RemoteServerTests: XCTestCase {
         let layout = try JSONDecoder().decode(BlackoutLayout.self, from: data)
         XCTAssertEqual(layout.virtualID, 2)
         XCTAssertNil(layout.replacements)
+        XCTAssertNil(layout.localAuthentication)
         XCTAssertNil(layout.displays.first?.rotation)
     }
 

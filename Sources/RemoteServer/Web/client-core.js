@@ -60,13 +60,14 @@
       });
     }).join('');
   }
-  function fourFingerAction(origin,current){
+  function fourFingerAction(origin,current,allowDown=false){
     if(origin.size!==4||current.size!==4)return null;
     const deltas=[...origin].map(([id,p])=>{const q=current.get(id);return q?{x:q.x-p.x,y:q.y-p.y}:null;});
     if(deltas.some(p=>!p))return null;
     const dx=deltas.reduce((sum,p)=>sum+p.x,0)/4,dy=deltas.reduce((sum,p)=>sum+p.y,0)/4;
     if(Math.abs(dx)>=60&&Math.abs(dx)>Math.abs(dy)*1.4&&deltas.every(p=>p.x*Math.sign(dx)>=40&&Math.abs(p.x)>Math.abs(p.y)*1.2))return dx<0?'next':'previous';
     if(dy<=-60&&-dy>Math.abs(dx)*1.4&&deltas.every(p=>p.y<=-40&&-p.y>Math.abs(p.x)*1.2))return 'overview';
+    if(allowDown&&dy>=60&&dy>Math.abs(dx)*1.4&&deltas.every(p=>p.y>=40&&p.y>Math.abs(p.x)*1.2))return 'windows';
     return null;
   }
   const api={modifierName,surfaceSize,point,viewportFeedback,touchPair,bitrate,upgradeH264SDP,fourFingerAction,validVirtualDisplay,receiverFeedback,verifiedHEVCCodecs};

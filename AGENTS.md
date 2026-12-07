@@ -97,3 +97,7 @@ Do not run `scripts/verify-lid-live.sh`, lockscreen probes, or blackout probes a
 ## Documentation and evidence
 
 Keep README instructions executable and describe current behavior. `TESTING.txt` distinguishes automated checks from intrusive live verification. Older `Design/` records are historical; do not rewrite past evidence to claim new testing. Record material changes and current validation in a new dated acceptance record when appropriate.
+
+## Self-hosted internet access
+
+For the independently deployable signaling service, read [self-host/cloudflare/AGENTS.md](self-host/cloudflare/AGENTS.md). Keep its protocol version compatible with the native host and controller. LAN connections use the existing pinned HTTPS transport and do not request cloud ICE servers.

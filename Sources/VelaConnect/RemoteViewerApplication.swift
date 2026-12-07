@@ -78,6 +78,14 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
         configuration.urlCache = nil
         return URLSession(configuration: configuration, delegate: trustDelegate, delegateQueue: nil)
     }()
+    private var cloudPair: CloudPair?
+    private var cloudEpoch: String?
+    private var savedPair: CloudPair?
+    private let cloudConnectButton = NSButton(title: "", target: nil, action: nil)
+    private let cloudPresence = NSTextField(labelWithString: "")
+    private var presenceCheck: Task<Void, Never>?
+    private let pairButton = NSButton(title: L("Pair for internet access"), target: nil, action: nil)
+    private let savedAccount = "controller.paired-host"
     private var baseURL: URL?
     private var token: String?
     private var peer: RemotePeer?
@@ -120,6 +128,12 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
         let toolbar = NSStackView(views: [NSTextField(labelWithString: L("Computer")), addressField, passwordField, connectButton, disconnectButton, NSView()])
         toolbar.spacing = 8; stack.addArrangedSubview(toolbar)
         toolbar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        savedPair = try? CloudVault.load(CloudPair.self, account: savedAccount)
+        cloudConnectButton.target = self; cloudConnectButton.action = #selector(connectCloud)
+        pairButton.target = self; pairButton.action = #selector(pairCloud)
+        let cloudActions = NSStackView(views: [cloudConnectButton, cloudPresence, pairButton])
+        stack.addArrangedSubview(cloudActions)
+        refreshCloudButtons(); updatePresence()
         displayButton.target = self; displayButton.action = #selector(changeDisplay)
         qualityButton.addItems(withTitles: [L("Smooth · 1080p / 60"), L("Clear · 1440p / 30"), L("Full resolution · Up to 4K")])
         qualityButton.selectItem(at: 2)
@@ -185,17 +199,83 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
         }
         editItem.submenu = editMenu; menu.addItem(editItem); NSApp.mainMenu = menu
         languageObserver = NotificationCenter.default.addObserver(forName: Localization.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { LocalizationUI.refreshWindows(); self?.renderStreamStatus() }
+            MainActor.assumeIsolated { LocalizationUI.refreshWindows(); self?.renderStreamStatus(); self?.refreshCloudButtons() }
         }
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
     private var selectedDisplay: UInt32? { (displayButton.selectedItem?.representedObject as? RemoteDisplay)?.id }
     private var quality: DesktopQuality { DesktopQuality.allCases[max(0, qualityButton.indexOfSelectedItem)] }
+    func applicationDidBecomeActive(_ notification: Notification) { updatePresence() }
+    private func updatePresence() {
+        presenceCheck?.cancel()
+        guard let pair = savedPair else { cloudPresence.stringValue = ""; return }
+        presenceCheck = Task {
+            let status: String
+            do {
+                _ = try await CloudHTTP.data(pair.endpoint.request("status", bearer: pair.bearer))
+                status = L("Cloud service online")
+            } catch { status = L(error.localizedDescription) }
+            if !Task.isCancelled { cloudPresence.stringValue = status }
+        }
+    }
+    private func refreshCloudButtons() {
+        cloudConnectButton.isHidden = savedPair == nil
+        cloudConnectButton.title = L("Connect to {0}", savedPair?.name ?? "Mac")
+        disconnectButton.isEnabled = !connecting
+        cloudConnectButton.isEnabled = !connecting
+        pairButton.isEnabled = token != nil && cloudPair == nil && !connecting
+    }
+    @objc private func pairCloud() {
+        guard !connecting, cloudPair == nil, token != nil else { return }
+        Task {
+            do {
+                let pair = try JSONDecoder().decode(CloudPair.self, from: await request("cloud/pair", body: [:]))
+                try CloudVault.save(pair, account: savedAccount)
+                savedPair = pair; refreshCloudButtons(); updatePresence()
+                message.stringValue = L("Paired for internet access.")
+            } catch { message.stringValue = L(error.localizedDescription) }
+        }
+    }
+    private func refreshCloudEpoch(_ pair: CloudPair) async throws {
+        struct Status: Decodable { let epoch: String }
+        let data = try await CloudHTTP.data(pair.endpoint.request("status", bearer: pair.bearer))
+        let epoch = try JSONDecoder().decode(Status.self, from: data).epoch
+        guard UUID(uuidString: epoch) != nil else { throw RemoteError.message("Invalid cloud message.") }
+        cloudEpoch = epoch
+    }
+    private func resumeCloudSession() async throws {
+        let auth = try await object("authentication")
+        guard let mode = auth["mode"] as? String, let generation = auth["generation"] as? String else {
+            throw RemoteError.message("Invalid cloud message.")
+        }
+        let login = try await object("device/resume", body: ["mode": mode, "generation": generation])
+        guard let value = login["token"] as? String else { throw RemoteError.message("Invalid cloud message.") }
+        token = value
+    }
+    @objc private func connectCloud() {
+        guard !connecting, let pair = savedPair else { return }
+        connecting = true; connectButton.isEnabled = false; refreshCloudButtons()
+        Task {
+            defer { connecting = false; connectButton.isEnabled = true; refreshCloudButtons() }
+            do {
+                await disconnect(notify: true)
+                cloudPair = pair
+                try await refreshCloudEpoch(pair)
+                try await resumeCloudSession()
+                retries = 0; forceH264 = false
+                try await startPeer()
+            } catch {
+                let reason = error.localizedDescription
+                await disconnect(notify: true)
+                message.stringValue = L(reason)
+            }
+        }
+    }
     @objc private func connect() {
         guard !connecting else { return }
+        connecting = true; connectButton.isEnabled = false; refreshCloudButtons()
         Task {
-            connecting = true; connectButton.isEnabled = false
-            defer { connecting = false; connectButton.isEnabled = true; passwordField.stringValue = "" }
+            defer { connecting = false; connectButton.isEnabled = true; passwordField.stringValue = ""; refreshCloudButtons() }
             do {
                 await disconnect(notify: true)
                 let raw = addressField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -247,7 +327,13 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
         let capability = await DesktopHEVC.capability.value
         guard generation == connectionGeneration else { throw RemoteError.message(L("Connection canceled or invalid response.")) }
         attemptedHEVC = capability.available && !forceH264 && losslessButton.state != .on
-        let peer = try RemotePeer(sendingVideo: false, allowHEVC: attemptedHEVC)
+        var iceServers = [CloudICE]()
+        if cloudPair != nil {
+            iceServers = try JSONDecoder().decode(CloudICEConfiguration.self, from: await request("cloud/ice")).iceServers
+            guard generation == connectionGeneration else { throw RemoteError.message("Connection canceled.") }
+        }
+        let peer = try RemotePeer(sendingVideo: false, allowHEVC: attemptedHEVC, iceServers: iceServers,
+                                  relayOnly: cloudPair != nil && CommandLine.arguments.contains("--cloud-relay-test"))
         peerStartedAt = ProcessInfo.processInfo.systemUptime; lastDecodedFrames = 0
         receiverMetrics = DesktopStreamMetrics()
         self.peer = peer; surface.displayID = displayID
@@ -343,6 +429,10 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
             }
             let statistics = await peer.diagnostics()
             guard generation == connectionGeneration else { return }
+            if cloudPair != nil, let selected = statistics.first(where: { $0["type"] == "transport" })?["selectedCandidatePairId"],
+               let relay = statistics.first(where: { $0["id"] == selected })?["relay"] {
+                cloudPresence.stringValue = relay == "true" ? L("Connected via TURN") : L("Connected directly")
+            }
             let sample = receiverMetrics.sample(statistics)
             if attemptedHEVC, peer.activeVideoCodec == "H264" { attemptedHEVC = false; forceH264 = true }
             let decoded = statistics.filter { $0["type"] == "inbound-rtp" && ($0["kind"] == "video" || $0["mediaType"] == "video") }
@@ -397,12 +487,37 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
             try? await Task.sleep(for: .seconds(3))
             guard let self, !Task.isCancelled else { return }
             self.reconnectTask = nil
-            do { try await self.startPeer() }
+            do {
+                if let pair = self.cloudPair {
+                    try await self.refreshCloudEpoch(pair)
+                    try await self.resumeCloudSession()
+                }
+                try await self.startPeer()
+            }
             catch { self.message.stringValue = L("Reconnection failed: {0}", "\(L(error.localizedDescription))"); self.scheduleReconnect() }
         }
     }
     private func request(_ path: String, body: [String: Any]? = nil) async throws -> Data {
-        guard let baseURL else { throw RemoteError.message(L("Enter a remote address first.")) }
+        if let pair = cloudPair, let epoch = cloudEpoch {
+            var frame = CloudFrame(epoch: epoch)
+            let call = CloudCall(path: path, body: try body.map { try JSONSerialization.data(withJSONObject: $0) },
+                                 token: token, remembered: path == "device/resume" ? pair.remembered : nil)
+            try frame.seal(call, key: pair.key, reply: false)
+            let data = try await CloudHTTP.data(pair.endpoint.request("request", bearer: pair.bearer, body: JSONEncoder().encode(frame)))
+            let result = try JSONDecoder().decode(CloudFrame.self, from: data)
+            guard result.id == frame.id, result.epoch == epoch, result.time == frame.time else { throw RemoteError.message("Invalid cloud message.") }
+            let reply = try result.open(CloudReply.self, key: pair.key, reply: true)
+            guard (200...299).contains(reply.status) else {
+                let error = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any]
+                if reply.status == 401 {
+                    token = nil; closePeer()
+                    throw RemoteError.message("Cloud pairing expired. Pair again on the local network.")
+                }
+                throw RemoteError.message(error?["error"] as? String ?? "Cloud request failed.")
+            }
+            return reply.body
+        }
+        guard cloudPair == nil, let baseURL else { throw RemoteError.message(L("Enter a remote address first.")) }
         var request = URLRequest(url: baseURL.appendingPathComponent("api/\(path)"))
         request.httpMethod = body == nil ? "GET" : "POST"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
@@ -439,7 +554,7 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
         reconnectTask?.cancel(); reconnectTask = nil
         closePeer()
         if notify && token != nil { _ = try? await object("logout", body: [:]) }
-        token = nil
+        token = nil; cloudPair = nil; cloudEpoch = nil; refreshCloudButtons()
     }
     @objc private func disconnectAction() { Task { await disconnect(notify: true); message.stringValue = L("Disconnected") } }
     @objc private func changeDisplay() {

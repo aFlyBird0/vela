@@ -88,6 +88,7 @@ public struct BlackoutLayout: Codable, Sendable {
     // Absent in legacy records and in remote-controlled single-display sessions.
     let replacements: [UInt32: UInt32]?
     let replacementDisplays: [BlackoutDisplay]?
+    let localAuthentication: Bool?
 
     public static var supported: Bool { APDisplayPowerIsAvailable() }
 
@@ -106,10 +107,12 @@ public struct BlackoutLayout: Codable, Sendable {
         mainID = CGMainDisplayID()
         replacements = nil
         replacementDisplays = nil
+        localAuthentication = nil
     }
 
     @MainActor
-    init(snapshot: PhysicalDisplaySnapshot, replacements: [UInt32: UInt32]) throws {
+    init(snapshot: PhysicalDisplaySnapshot, replacements: [UInt32: UInt32], lockBeforeRestore: Bool,
+         localAuthentication: Bool) throws {
         let ids = Set(replacements.values)
         guard Self.supported, Set(replacements.keys) == Set(snapshot.configurations.keys),
               ids.count == replacements.count, ids.allSatisfy({
@@ -119,7 +122,8 @@ public struct BlackoutLayout: Codable, Sendable {
         displays = snapshot.displays
         mainID = snapshot.mainID
         virtualID = replacements[snapshot.mainID] ?? snapshot.mainID
-        lockBeforeRestore = false
+        self.lockBeforeRestore = lockBeforeRestore
+        self.localAuthentication = localAuthentication
         self.replacements = replacements
         replacementDisplays = try ids.map(BlackoutDisplay.init)
     }
@@ -147,7 +151,8 @@ public struct BlackoutLayout: Codable, Sendable {
 
     public func disablePhysicalDisplays() throws {
         let session = DesktopSessionSnapshot.current()
-        guard session.available, session.loginDone, session.onConsole, !session.locked || lockBeforeRestore == true,
+        guard session.available, session.loginDone, session.onConsole,
+              !session.locked || (replacements == nil && lockBeforeRestore == true),
               CGDisplayIsOnline(virtualID) == 1 else { throw RemoteError.message("The current user session or virtual display is unavailable.") }
         guard Self.onlineDisplays().map(Set.init) == expectedBefore,
               replacements == nil || (CGMainDisplayID() == mainID && displays.allSatisfy { saved in
@@ -202,10 +207,70 @@ public struct BlackoutLayout: Codable, Sendable {
         Self.onlineDisplays().map(Set.init) != expectedBefore
     }
 
+    func requiresCompanionLock(showDesktop: Bool) -> Bool {
+        replacements != nil && (lockBeforeRestore == true || (localAuthentication == true && !showDesktop))
+    }
+
+    fileprivate var privacyDisplaysOnline: Bool {
+        CGMainDisplayID() == virtualID && Self.onlineDisplays().map(Set.init) == expectedBefore &&
+            disabledIDs.allSatisfy { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+    }
+
+    fileprivate func reconnectForAuthentication() -> Set<UInt32>? {
+        guard localAuthentication == true, onlyVirtualOnline, let virtuals = Self.onlineDisplays() else { return nil }
+        let physical = disabledIDs
+        guard physical.isSubset(of: Set(Self.allDisplays())) else { return nil }
+        var transaction: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&transaction) == .success, let transaction else { return nil }
+        var rightEdge = Int32(virtuals.map { CGDisplayBounds($0).maxX }.max() ?? 0)
+        for saved in displays.filter({ physical.contains($0.id) }).sorted(by: { $0.id < $1.id }) {
+            let id = saved.id
+            guard APConfigureDisplayEnabled(transaction, id, true) == .success,
+                  (saved.mirror == kCGNullDirectDisplay ||
+                   CGConfigureDisplayMirrorOfDisplay(transaction, id, kCGNullDirectDisplay) == .success),
+                  CGConfigureDisplayOrigin(transaction, id, rightEdge, 0) == .success else {
+                CGCancelDisplayConfiguration(transaction)
+                return nil
+            }
+            rightEdge += Int32(saved.rotation == 90 || saved.rotation == 270 ? saved.height : saved.width)
+        }
+        for id in virtuals where CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay {
+            let bounds = CGDisplayBounds(id)
+            guard CGConfigureDisplayOrigin(transaction, id, Int32(bounds.minX), Int32(bounds.minY)) == .success else {
+                CGCancelDisplayConfiguration(transaction)
+                return nil
+            }
+        }
+        guard CGCompleteDisplayConfiguration(transaction, .forSession) == .success else { return nil }
+        return physical
+    }
+
+    static func companionLockAllowsRestore(_ session: DesktopSessionSnapshot) -> Bool {
+        session.available && (session.locked || !session.onConsole)
+    }
+
+    @MainActor
+    fileprivate func prepareForRestore(showDesktop: Bool = false, allowLock: Bool = true) async throws {
+        if requiresCompanionLock(showDesktop: showDesktop) {
+            // A previous companion session explicitly chose this policy.
+            // Honor it after restart and on every recovery path.
+            if !Self.companionLockAllowsRestore(DesktopSessionSnapshot.current()) {
+                guard allowLock else { throw RemoteError.message("Physical display restoration is incomplete. Retrying.") }
+                try await DesktopSession.ensureLocked()
+            }
+        } else if lockBeforeRestore == true && !showDesktop {
+            guard allowLock else { throw RemoteError.message("Physical display restoration is incomplete. Retrying.") }
+            try? await DesktopSession.ensureLocked()
+        }
+    }
+
     /// Enable saved hardware first, then restore its layout. The virtual screen
     /// may already be gone after a parent crash; that must not prevent recovery.
     @discardableResult
-    public func restore() -> Bool {
+    public func restore(showDesktop: Bool = false) -> Bool {
+        // Recheck immediately before enabling physical outputs.
+        guard !requiresCompanionLock(showDesktop: showDesktop) ||
+            Self.companionLockAllowsRestore(DesktopSessionSnapshot.current()) else { return false }
         let all = Self.allDisplays()
         let disabled = disabledIDs
         let physical = displays.filter { disabled.contains($0.id) }
@@ -215,7 +280,7 @@ public struct BlackoutLayout: Codable, Sendable {
         var transaction: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&transaction) == .success, let transaction else { return false }
         var enabled = true
-        for (saved, id) in resolved where disabled.contains(saved.id) {
+        for (saved, id) in resolved where disabled.contains(saved.id) && CGDisplayIsOnline(id) == 0 {
             if APConfigureDisplayEnabled(transaction, id, true) != .success { enabled = false }
         }
         guard CGCompleteDisplayConfiguration(transaction, .forSession) == .success else { return false }
@@ -270,6 +335,7 @@ public enum PhysicalDisplayWatchdog {
         var tap: CFMachPort?
         var source: CFRunLoopSource?
         var requested = false
+        var failed = false
         var armed = false
         var committedPath: String?
 
@@ -286,7 +352,7 @@ public enum PhysicalDisplayWatchdog {
                 guard let context else { return Unmanaged.passUnretained(event) }
                 let input = Unmanaged<Input>.fromOpaque(context).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    input.requested = true // Restore rather than losing the escape route.
+                    input.failed = true
                 } else if PhysicalDisplayWatchdog.isRestoreInput(event, isActive: input.isActive) {
                     input.requested = true
                 }
@@ -300,6 +366,8 @@ public enum PhysicalDisplayWatchdog {
         func stop() {
             if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
             if let tap { CFMachPortInvalidate(tap) }
+            source = nil
+            tap = nil
         }
     }
 
@@ -316,6 +384,8 @@ public enum PhysicalDisplayWatchdog {
         let began = ProcessInfo.processInfo.systemUptime
         var activeSince: TimeInterval?
         var committedSince: TimeInterval?
+        var authenticationRequested = false
+        var presentationSince: TimeInterval?
         var reason = "parent-exited"
         var showDesktop = false
         while true {
@@ -327,7 +397,22 @@ public enum PhysicalDisplayWatchdog {
             }
             let topologySettled = (input.committedPath == nil ? activeSince : committedSince).map { now - $0 > 0.8 } ?? false
             input.armed = input.committedPath == nil ? topologySettled : committedSince != nil
-            if input.requested { reason = "local-input"; break }
+            if input.failed { reason = "input-monitor-stopped"; break }
+            if input.requested {
+                input.requested = false
+                if layout.localAuthentication != true {
+                    reason = "local-input"; break
+                }
+                if !authenticationRequested {
+                    do {
+                        try Data().write(to: directory.appendingPathComponent("authentication-requested"), options: .atomic)
+                        authenticationRequested = true
+                        input.stop()
+                    } catch {
+                        reason = "authentication-unavailable"; break
+                    }
+                }
+            }
             if let request = try? String(contentsOf: directory.appendingPathComponent("restore"), encoding: .utf8) {
                 reason = "requested"; showDesktop = request == "show-desktop"; break
             }
@@ -335,7 +420,16 @@ public enum PhysicalDisplayWatchdog {
             let lease = try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("lease").path)[.modificationDate] as? Date
             if now - began > 8 && (lease == nil || Date().timeIntervalSince(lease!) > 8) { reason = "heartbeat-expired"; break }
             if active && CGDisplayIsOnline(layout.virtualID) != 1 { reason = "virtual-display-lost"; break }
-            if topologySettled && !layout.onlyVirtualOnline {
+            if authenticationRequested && presentationSince == nil &&
+                FileManager.default.fileExists(atPath: directory.appendingPathComponent("authentication-presented").path) {
+                presentationSince = now
+            }
+            let validTopology = if let presentationSince {
+                now - presentationSince < 2 || layout.privacyDisplaysOnline
+            } else {
+                layout.onlyVirtualOnline
+            }
+            if topologySettled && !validTopology {
                 reason = "display-topology-changed"; break
             }
             if input.armed && layout.replacements != nil {
@@ -349,9 +443,11 @@ public enum PhysicalDisplayWatchdog {
         var restored = activeSince == nil && !FileManager.default.fileExists(atPath: directory.appendingPathComponent("active").path)
         if !restored {
             try? Data().write(to: directory.appendingPathComponent("recovering"), options: .atomic)
-            if layout.lockBeforeRestore == true && !showDesktop { try? await DesktopSession.ensureLocked() }
+            // The layout also enforces the companion lock requirement at the
+            // point of restoration if macOS could not confirm the request.
+            try? await layout.prepareForRestore(showDesktop: showDesktop)
             for _ in 0..<10 {
-                if layout.restore() { restored = true; break }
+                if layout.restore(showDesktop: showDesktop) { restored = true; break }
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
@@ -369,8 +465,43 @@ public final class PhysicalDisplayBlackout {
     private var restoring = false
     public private(set) var isActive = false
     public var isIsolated: Bool {
-        isActive && !restoring && process?.isRunning == true && layout?.onlyVirtualOnline == true &&
+        let validTopology = if isPresentingAuthentication { layout?.privacyDisplaysOnline == true } else { layout?.onlyVirtualOnline == true }
+        return isActive && !restoring && process?.isRunning == true && validTopology &&
             !FileManager.default.fileExists(atPath: directory.appendingPathComponent("recovering").path)
+    }
+    public var isPresentingAuthentication: Bool {
+        isActive && layout?.localAuthentication == true &&
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent("authentication-presented").path)
+    }
+    public var localAuthenticationRequested: Bool {
+        isActive && layout?.localAuthentication == true &&
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent("authentication-requested").path)
+    }
+    public func isAuthenticationDisplay(_ id: UInt32) -> Bool {
+        isPresentingAuthentication && layout?.replacements?[id] != nil
+    }
+    public func reconnectForAuthentication() throws -> Set<UInt32> {
+        guard localAuthenticationRequested, !isPresentingAuthentication, isIsolated, let layout else {
+            throw RemoteError.message("The physical display privacy screen could not be opened.")
+        }
+        try Data().write(to: directory.appendingPathComponent("authentication-presented"), options: .atomic)
+        guard let ids = layout.reconnectForAuthentication() else {
+            throw RemoteError.message("The physical display privacy screen could not be opened.")
+        }
+        return ids
+    }
+    public func disconnectAuthenticationDisplays() {
+        guard isPresentingAuthentication, let layout,
+              let physical = layout.replacements?.keys else { return }
+        var transaction: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&transaction) == .success, let transaction else { return }
+        for id in physical where CGDisplayIsOnline(id) == 1 {
+            guard APConfigureDisplayEnabled(transaction, id, false) == .success else {
+                CGCancelDisplayConfiguration(transaction)
+                return
+            }
+        }
+        _ = CGCompleteDisplayConfiguration(transaction, .forSession)
     }
     public static var isAvailable: Bool { BlackoutLayout.supported }
     public static var canObserveLocalInput: Bool { CGPreflightListenEventAccess() }
@@ -409,10 +540,7 @@ public final class PhysicalDisplayBlackout {
                 (saved.owner != getpid() && FileManager.default.fileExists(atPath: ready)) else { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        if saved.lockBeforeRestore == true {
-            guard allowLock else { throw RemoteError.message("Physical display restoration is incomplete. Retrying.") }
-            try? await DesktopSession.ensureLocked()
-        }
+        try await saved.prepareForRestore(allowLock: allowLock)
         try Task.checkCancellation()
         guard saved.restore() else { throw RemoteError.message("Previously disabled physical displays are not fully restored. Connect a physical display and try again.") }
         try FileManager.default.removeItem(at: directory)
@@ -424,8 +552,12 @@ public final class PhysicalDisplayBlackout {
     }
 
     public func begin(snapshot: PhysicalDisplaySnapshot, replacements: [UInt32: UInt32],
+                      lockBeforeRestore: Bool = false,
+                      localAuthentication: Bool = false,
                       mayCommit: () -> Bool) async throws {
-        try await begin(layout: BlackoutLayout(snapshot: snapshot, replacements: replacements), mayCommit: mayCommit)
+        try await begin(layout: BlackoutLayout(snapshot: snapshot, replacements: replacements,
+                                                lockBeforeRestore: lockBeforeRestore,
+                                                localAuthentication: localAuthentication), mayCommit: mayCommit)
     }
 
     private func begin(layout saved: BlackoutLayout, mayCommit: () -> Bool) async throws {
@@ -435,7 +567,10 @@ public final class PhysicalDisplayBlackout {
         }
         guard Self.canObserveLocalInput else { throw RemoteError.message("Grant Vela Input Monitoring access in System Settings so local input can restore physical displays.") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        for name in ["ready", "active", "committed", "restore", "recovering", "result.json"] { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+        for name in ["ready", "active", "committed", "restore", "recovering", "result.json",
+                     "authentication-requested", "authentication-presented"] {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
         layout = saved
         let child = Process()
         child.executableURL = Bundle.main.executableURL
@@ -539,8 +674,8 @@ public final class PhysicalDisplayBlackout {
             if process?.isRunning != true { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        if layout?.lockBeforeRestore == true && !showDesktop { try? await DesktopSession.ensureLocked() }
-        let restored = layout?.restore() ?? !isActive
+        try? await layout?.prepareForRestore(showDesktop: showDesktop)
+        let restored = layout?.restore(showDesktop: showDesktop) ?? !isActive
         if restored {
             if process?.isRunning == true { process?.terminate() }
             isActive = false; layout = nil; process = nil

@@ -1,0 +1,8 @@
+node_modules/
+.cloudflare/
+.cf/
+.wrangler/
+dist/
+.dev.vars*
+.env*
+secrets*.json

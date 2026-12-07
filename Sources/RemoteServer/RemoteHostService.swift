@@ -30,6 +30,7 @@ public final class RemoteHostService {
         companionBlackoutActive ? blackout.isIsolated : !blackout.isActive && !companionBlackoutStarting
     }
     public var onCompanionBlackoutChange: ((Bool) -> Void)?
+    public var onCompanionAuthenticationRequested: (() -> Void)?
     private var virtualDisplay: VirtualDisplay?
     private var privacyDisplay: VirtualDisplay?
     private var privacyCaptureTarget: DesktopCapture.PreparedDisplay?
@@ -62,6 +63,56 @@ public final class RemoteHostService {
     private var authenticationEpoch = UUID()
     private let authenticator: RemoteAuthenticator
     private var operationInFlight = false
+    private lazy var cloud = CloudHost(files: files)
+    private var cloudHostKeyFingerprint: String?
+    private var cloudSession: String?
+    private var cloudPairDeadline: TimeInterval = 0
+    private var pairingController: String?
+    private var cloudICE: [CloudICE] = []
+    public var canPairCloud: Bool { cloud.online && controller != nil && controller != cloudSession }
+    public var cloudOnline: Bool { cloud.online }
+    public var cloudEnabled: Bool { cloud.enabled }
+    public func enableCloud(url: URL, code: String) async throws {
+        guard !cloud.enabled else { throw RemoteError.message("Remove the existing cloud host first.") }
+        try await cloud.enroll(url: url, code: code)
+        if server != nil { cloud.start() }
+    }
+    public func disableCloud() async throws {
+        cloudPairDeadline = 0
+        defer { cloudSession = nil; cloudICE = [] }
+        let token = cloudSession
+        if let pair = cloud.registration?.pair {
+            try? RememberedBrowsers(files: files, scope: .cloud).revoke(pair.remembered)
+            rememberedSessions.removeValue(forKey: RemoteSecurity.hash(Data(pair.remembered.utf8)))
+        }
+        cloud.stop()
+        if let token { sessions.revoke(token); if controller == token || privateOwner == token { await disconnect() } }
+        try cloud.disable()
+    }
+    public func resetCloudSettings() throws {
+        cloudPairDeadline = 0
+        if let token = cloudSession { sessions.revoke(token) }
+        cloudSession = nil; cloudICE = []
+        if cloud.enabled { try cloud.disable() }
+    }
+    public func checkCloudRelay() async throws {
+        guard cloud.online else { throw RemoteError.message("Cloud host is offline.") }
+        let config = try await cloud.credentials()
+        let probe = try RemotePeer(sendingVideo: false, iceServers: config.iceServers, relayOnly: true)
+        defer { probe.close() }
+        _ = try await probe.makeOffer()
+        for _ in 0..<50 {
+            try Task.checkCancellation()
+            guard cloud.online else { throw RemoteError.message("Cloud host is offline.") }
+            if probe.localCandidates.contains(where: { $0.candidate.contains(" typ relay ") }) { return }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw RemoteError.message("No TURN relay candidate was available.")
+    }
+    public func allowCloudPairing() {
+        pairingController = controller
+        cloudPairDeadline = now + 60
+    }
     private var controller: String?
     private var mediaID: String?
     private var lastHeartbeat: TimeInterval = 0
@@ -90,6 +141,7 @@ public final class RemoteHostService {
     private var inputReady: Bool {
         consoleAvailable && peer != nil && capture.isRunning && !needsCaptureRebuild && !rebuildingCapture &&
             !operationInFlight && !teardownInFlight && !suspended &&
+            !blackout.isPresentingAuthentication &&
             (!companionBlackoutActive || blackout.isIsolated) &&
             (privateOwner == nil || (blackout.isIsolated && capture.displayID == privacyCaptureTarget?.id && CGPreflightPostEventAccess()))
     }
@@ -124,6 +176,10 @@ public final class RemoteHostService {
                 }
             }
             if companionBlackoutActive, !blackout.isActive { await restoreCompanionBlackout() }
+            if companionBlackoutActive, blackout.localAuthenticationRequested, !blackout.isPresentingAuthentication,
+               companionDisplayRecovery == nil, !operationInFlight, !suspended {
+                onCompanionAuthenticationRequested?()
+            }
             let next = try files.load()
             if next.enabled && next.authenticationMode == .macOSAccount {
                 let authenticator = self.authenticator
@@ -151,9 +207,11 @@ public final class RemoteHostService {
             }
             if next.disconnectGeneration != configuration.disconnectGeneration {
                 configuration.disconnectGeneration = next.disconnectGeneration
+                cloudSession = nil; cloudICE = []; cloudPairDeadline = 0
                 await disconnect()
                 sessions.revokeAll()
                 rememberedSessions.removeAll()
+                if server != nil { try cloud.forgetPair() }
             }
             configuration.batteryFloor = next.batteryFloor
             configuration.privacyMode = next.privacyMode
@@ -225,6 +283,11 @@ public final class RemoteHostService {
             throw RemoteError.message("Unable to start remote port \(configuration.port); it may be in use: \(error.localizedDescription)")
         }
         self.server = server
+        cloud.handle = { [weak self] call in
+            guard let self else { return CloudReply(status: 503, body: Data()) }
+            return await self.handleCloud(call)
+        }
+        cloud.start()
         status.state = "listening"
         status.message = configuration.listenOnAllInterfaces && addressProvider == nil
             ? "Waiting for a connection · Listening on 0.0.0.0 and [::]:\(configuration.port)"
@@ -232,6 +295,7 @@ public final class RemoteHostService {
         status.addresses = (addresses.isEmpty ? ["127.0.0.1"] : addresses).map { "https://\(LocalNetwork.authority(address: $0, port: configuration.port))" }
     }
     public func shutdown(restoreCompanion: Bool = false) async {
+        cloud.stop(); cloudSession = nil; cloudPairDeadline = 0; cloudICE = []; cloudHostKeyFingerprint = nil
         record("service-shutdown")
         authenticationEpoch = UUID()
         let oldServer = server; server = nil
@@ -536,7 +600,7 @@ public final class RemoteHostService {
     }
     private func releasePower() { if let powerAssertion { IOPMAssertionRelease(powerAssertion) }; powerAssertion = nil }
 
-    public func beginCompanionBlackout() async throws {
+    public func beginCompanionBlackout(lockBeforeRestore: Bool = false, localAuthentication: Bool = false) async throws {
         guard PhysicalDisplayBlackout.isAvailable, VirtualDisplay.isAvailable else {
             throw RemoteError.message("This system does not support disabling physical displays.")
         }
@@ -546,6 +610,12 @@ public final class RemoteHostService {
         }
         guard PhysicalDisplayBlackout.canObserveLocalInput else {
             throw RemoteError.message("Grant Vela Input Monitoring access in System Settings so local input can restore physical displays.")
+        }
+        guard !(lockBeforeRestore || localAuthentication) || DesktopSession.canLock else {
+            throw RemoteError.message("This system does not support lock requests.")
+        }
+        guard !localAuthentication || onCompanionAuthenticationRequested != nil else {
+            throw RemoteError.message("The physical display privacy screen could not be opened.")
         }
         operationInFlight = true
         companionBlackoutStarting = true
@@ -583,7 +653,9 @@ public final class RemoteHostService {
             input.enabled = false
             losslessSender.stop()
             capture.beginSessionTransition()
-            try await blackout.begin(snapshot: snapshot, replacements: replacements.mapValues(\.id), mayCommit: mayCommit)
+            try await blackout.begin(snapshot: snapshot, replacements: replacements.mapValues(\.id),
+                                     lockBeforeRestore: lockBeforeRestore, localAuthentication: localAuthentication,
+                                     mayCommit: mayCommit)
         } catch {
             if blackout.isActive {
                 companionDisplays = replacements
@@ -622,13 +694,32 @@ public final class RemoteHostService {
         needsCaptureRebuild = true
     }
 
-    private func restoreCompanionBlackout() async {
+    public func reconnectCompanionAuthenticationDisplays() throws -> Set<UInt32> {
+        guard companionBlackoutActive, companionDisplayRecovery == nil, !suspended else {
+            throw RemoteError.message("The physical display privacy screen could not be opened.")
+        }
+        input.enabled = false
+        return try blackout.reconnectForAuthentication()
+    }
+
+    public var companionAuthenticationDisplaysReady: Bool {
+        blackout.isPresentingAuthentication && blackout.isIsolated
+    }
+
+    public func finishCompanionAuthentication(verified: Bool) async -> Bool {
+        guard blackout.localAuthenticationRequested, !verified || companionAuthenticationDisplaysReady else { return false }
+        if !verified, companionDisplayRecovery == nil { blackout.disconnectAuthenticationDisplays() }
+        await restoreCompanionBlackout(showDesktop: verified)
+        return !companionBlackoutActive
+    }
+
+    private func restoreCompanionBlackout(showDesktop: Bool = false) async {
         if let companionDisplayRecovery { await companionDisplayRecovery.value; return }
         guard companionBlackoutActive else { return }
         input.enabled = false
         losslessSender.stop()
         let recovery = Task {
-            if await blackout.restore() {
+            if await blackout.restore(showDesktop: showDesktop) {
                 await finishCompanionBlackout()
                 status.message = "Physical displays restored. Remote control can continue."
                 publish()
@@ -654,6 +745,7 @@ public final class RemoteHostService {
                 $0 != retiringRemote && $0 != privacyDisplay?.id &&
                     CGDisplayIsOnline($0) != 0 && CGDisplayIsActive($0) != 0
             } ?? CGMainDisplayID()
+            if DesktopSessionSnapshot.current().locked { lockDisplayIdentity = DesktopDisplayIdentity(displayID: CGMainDisplayID()) }
             retargetCompanionCapture(to: target)
             await capture.stop()
         }
@@ -852,7 +944,54 @@ public final class RemoteHostService {
         }
     }
 
+    private func handleCloud(_ call: CloudCall) async -> CloudReply {
+        let allowed = ["authentication", "device/resume", "cloud/ice", "displays", "stream-capabilities",
+                       "offer", "candidate", "poll", "stream-feedback", "display", "logout", "disconnect",
+                       "session/restore-displays"]
+        guard let pair = cloud.registration?.pair, allowed.contains(call.path),
+              (try? RememberedBrowsers(files: files, scope: .cloud).validate(pair.remembered, binding: cloudBinding())) == true else {
+            return CloudReply(status: 401, body: Data())
+        }
+        if call.path == "device/resume" {
+            guard call.remembered == pair.remembered else { return CloudReply(status: 401, body: Data()) }
+        } else if call.path != "authentication" {
+            guard let token = call.token, token == cloudSession, sessions.validate(token, now: now) else {
+                return CloudReply(status: 401, body: Data())
+            }
+        }
+        if call.path == "cloud/ice" {
+            do {
+                async let hostCredentials = cloud.credentials()
+                async let viewerCredentials = cloud.credentials()
+                let (hostICE, viewerICE) = try await (hostCredentials, viewerCredentials)
+                guard cloud.registration?.pair?.key == pair.key, call.token == cloudSession else { return CloudReply(status: 401, body: Data()) }
+                cloudICE = hostICE.iceServers
+                return try CloudReply(status: 200, body: JSONEncoder().encode(viewerICE))
+            } catch { return CloudReply(status: 503, body: Data()) }
+        }
+        let authority = "127.0.0.1:\(configuration.port)"
+        let cookie = call.remembered.map { RememberedBrowserCookie.name(port: configuration.port) + "=" + $0 }
+        let request = RemoteRequest(method: call.body == nil ? "GET" : "POST", path: "/api/" + call.path,
+            host: authority, origin: "https://" + authority, authorization: call.token.map { "Bearer " + $0 },
+            contentType: "application/json", body: call.body ?? Data(), address: "cloud", cookie: cookie)
+        let reply = await handle(request, cloudTransport: true)
+        if call.path == "device/resume", reply.status == 200,
+           let result = try? JSONSerialization.jsonObject(with: reply.body) as? [String: Any],
+           let token = result["token"] as? String {
+            guard cloud.registration?.pair?.key == pair.key else {
+                sessions.revoke(token)
+                return CloudReply(status: 401, body: Data())
+            }
+            cloudSession = token
+        }
+        return CloudReply(status: reply.status, body: reply.body)
+    }
+
     public func handle(_ request: RemoteRequest) async -> RemoteResponse {
+        await handle(request, cloudTransport: false)
+    }
+
+    private func handle(_ request: RemoteRequest, cloudTransport: Bool) async -> RemoteResponse {
         guard configuration.enabled, server != nil else { return .error("Remote control is off.", status: 503) }
         guard LocalNetwork.allowsAuthority(request.host, addresses: addresses, port: configuration.port),
               request.origin == nil || request.origin == "https://\(request.host)" else {
@@ -871,7 +1010,7 @@ public final class RemoteHostService {
         if request.path == "/api/login", request.method == "POST" { return await login(request) }
         if request.method == "POST", ["/api/device/resume", "/api/device/forget"].contains(request.path) {
             guard request.origin == "https://\(request.host)" else { return .error("Invalid request origin.", status: 403) }
-            if request.path == "/api/device/resume" { return await resumeBrowser(request) }
+            if request.path == "/api/device/resume" { return await resumeBrowser(request, cloudTransport: cloudTransport) }
             return await forgetBrowser(request)
         }
         guard let authorization = request.authorization, authorization.hasPrefix("Bearer ") else {
@@ -881,6 +1020,13 @@ public final class RemoteHostService {
         guard sessions.validate(token, now: now) else { return .error("Login expired. Enter the password again.", status: 401) }
         do {
             switch (request.method, request.path) {
+            case ("POST", "/api/cloud/pair"):
+                guard cloudPairDeadline > now, cloud.online, controller == token, pairingController == token else {
+                    return .error("Allow pairing on the host Mac first.", status: 403)
+                }
+                cloudPairDeadline = 0
+                let remembered = try RememberedBrowsers(files: files, scope: .cloud).issue(binding: cloudBinding(), replacing: cloud.registration?.pair?.remembered)
+                return .json(try cloud.pair(remembered: remembered))
             case ("GET", "/api/diagnostics"):
                 guard controller == token, let peer else { return .error("No active connection.", status: 409) }
                 let statistics = await peer.diagnostics()
@@ -1066,6 +1212,14 @@ public final class RemoteHostService {
     private func browserCookie(_ request: RemoteRequest) -> String? {
         RememberedBrowserCookie.read(request.cookie, port: configuration.port)
     }
+    private func cloudBinding() throws -> String {
+        // Address changes can reissue the LAN certificate with the same host key.
+        if cloudHostKeyFingerprint == nil {
+            cloudHostKeyFingerprint = try RemoteCertificate.publicKeyFingerprint(files: files)
+        }
+        guard let fingerprint = cloudHostKeyFingerprint else { throw RemoteError.message("The host certificate is unavailable.") }
+        return try RememberedBrowsers.binding(configuration: configuration, fingerprint: "cloud.v1." + fingerprint)
+    }
     private func browserBinding() throws -> String {
         guard let fingerprint = status.fingerprint else { throw RemoteError.message("The host certificate is unavailable.") }
         return try RememberedBrowsers.binding(configuration: configuration, fingerprint: fingerprint)
@@ -1075,7 +1229,7 @@ public final class RemoteHostService {
         response.setCookie = RememberedBrowserCookie.set(nil, port: configuration.port)
         return response
     }
-    private func resumeBrowser(_ request: RemoteRequest) async -> RemoteResponse {
+    private func resumeBrowser(_ request: RemoteRequest, cloudTransport: Bool) async -> RemoteResponse {
         guard let secret = browserCookie(request) else { return expiredBrowser("Enter the access password.") }
         let concurrencyLimit = configuration.authenticationMode == .macOSAccount ? 1 : 2
         guard browserRateLimiter.begin(address: request.address, now: now), loginInFlight < concurrencyLimit else {
@@ -1086,9 +1240,9 @@ public final class RemoteHostService {
               payload.mode == configuration.authenticationMode.rawValue, payload.generation == configuration.generation else {
             return expiredBrowser("Authentication method changed. Reconnect.", status: 409)
         }
-        let store = RememberedBrowsers(files: files), snapshot = configuration, epoch = authenticationEpoch
+        let store = RememberedBrowsers(files: files, scope: cloudTransport ? .cloud : .browser), snapshot = configuration, epoch = authenticationEpoch
         do {
-            guard try store.validate(secret, binding: browserBinding()) else {
+            guard try store.validate(secret, binding: cloudTransport ? cloudBinding() : browserBinding()) else {
                 return expiredBrowser("Remembered browser access expired. Enter the password again.")
             }
             let authenticator = self.authenticator
@@ -1097,7 +1251,7 @@ public final class RemoteHostService {
             loginInFlight -= 1
             guard allowed, configuration.enabled, server != nil, configuration == snapshot,
                   authenticationEpoch == epoch, (try? files.load()) == snapshot,
-                  try store.validate(secret, binding: browserBinding()) else {
+                  try store.validate(secret, binding: cloudTransport ? cloudBinding() : browserBinding()) else {
                 return expiredBrowser("Remembered browser access expired. Enter the password again.")
             }
             let key = RemoteSecurity.hash(Data(secret.utf8)), token: String
@@ -1204,7 +1358,7 @@ public final class RemoteHostService {
             needsCaptureRebuild = true
             let codecCapability = await DesktopHEVC.capability.value
             guard mayContinue(), !usePrivacy || blackout.isIsolated else { throw RemoteError.message("Connection canceled.") }
-            let peer = try RemotePeer(sendingVideo: true, allowHEVC: offer.hevc == true && codecCapability.available)
+            let peer = try RemotePeer(sendingVideo: true, allowHEVC: offer.hevc == true && codecCapability.available, iceServers: token == cloudSession ? cloudICE : [])
             streamFeedback = offer.stream; feedbackReceivedAt = now
             if let preference = offer.stream?.preference { qualityController.setPreference(preference) }
             capture.frameIdentity = peer.frameIdentity
@@ -1333,7 +1487,8 @@ public final class RemoteHostService {
     private func currentDisplays() -> [RemoteDisplay] {
         guard !companionBlackoutActive || blackout.isIsolated else { return [] }
         return describeDisplays(DesktopCapture.displayMetadata().filter {
-            privateOwner != nil ? $0.id == privacyDisplay?.id : $0.id != privacyDisplay?.id
+            if blackout.isAuthenticationDisplay($0.id) { return false }
+            return privateOwner != nil ? $0.id == privacyDisplay?.id : $0.id != privacyDisplay?.id
         })
     }
 

@@ -18,6 +18,12 @@ final class RemoteSettingsController: NSObject {
     private let passwordButton = NSButton(title: L("Set access password…"), target: nil, action: nil)
     private let permissionButton = NSButton(title: L("Open settings…"), target: nil, action: nil)
     private let disconnectButton = NSButton(title: L("Disconnect all sessions"), target: nil, action: nil)
+    private let cloudButton = NSButton(title: L("Configure cloud service…"), target: nil, action: nil)
+    private let pairButton = NSButton(title: L("Allow pairing for one minute"), target: nil, action: nil)
+    private let relayButton = NSButton(title: L("Test TURN"), target: nil, action: nil)
+    private var checkingRelay = false
+    private var relayResult: String?
+    private let cloudStatus = SettingsStyle.note("")
     private let statusLabel = NSTextField(wrappingLabelWithString: L("Remote control is off"))
     private let addressLabel = NSTextField(wrappingLabelWithString: L("Enable to show connection addresses"))
     private let permissionLabel = NSTextField(wrappingLabelWithString: "")
@@ -78,7 +84,13 @@ final class RemoteSettingsController: NSObject {
         let connections = NSStackView(views: [copy, browser, NSView()]); connections.spacing = 8
         let trust = NSButton(title: L("View / trust local certificate…"), target: self, action: #selector(openCertificate))
         let export = NSButton(title: L("Export public certificate…"), target: self, action: #selector(exportCertificate))
+        cloudButton.target = self; cloudButton.action = #selector(configureCloud)
+        pairButton.target = self; pairButton.action = #selector(allowPairing)
+        relayButton.target = self; relayButton.action = #selector(checkRelay)
         for section in [
+            SettingsStyle.group([SettingsStyle.row(L("Internet access"), cloudButton),
+                                 SettingsStyle.row(L("Vela Connect pairing"), pairButton), SettingsStyle.row(L("Relay"), relayButton),
+                                 SettingsStyle.block([cloudStatus])]),
             SettingsStyle.group([SettingsStyle.row(L("Remote control"), enabledButton),
                                  SettingsStyle.block([statusLabel, addressLabel, connections]),
                                  SettingsStyle.row(L("Native controller"), viewer)]),
@@ -108,8 +120,64 @@ final class RemoteSettingsController: NSObject {
         }
         refresh()
     }
+    @objc private func checkRelay() {
+        guard let service, service.cloudOnline, !checkingRelay else { return }
+        checkingRelay = true; relayResult = nil; refresh()
+        Task {
+            defer { checkingRelay = false; refresh() }
+            do {
+                try await service.checkCloudRelay()
+                relayResult = "TURN relay allocation verified."
+            } catch { relayResult = error.localizedDescription }
+        }
+    }
+    @objc private func allowPairing() {
+        service?.allowCloudPairing()
+        errorLabel.stringValue = L("Select Pair for internet access in the connected Vela Connect window within one minute.")
+    }
+    @objc private func configureCloud() {
+        guard let service, !busy else { return }
+        let alert = NSAlert()
+        if service.cloudEnabled {
+            alert.messageText = L("Remove this cloud connection?")
+            alert.addButton(withTitle: L("Cancel"))
+            alert.addButton(withTitle: L("Remove"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            Task {
+                do { try await service.disableCloud() } catch { errorLabel.stringValue = L(error.localizedDescription) }
+                refresh()
+            }
+            return
+        }
+        alert.messageText = L("Configure cloud service…")
+        let address = NSTextField(string: "")
+        address.placeholderString = "https://vela-signaling.example.workers.dev"
+        let code = NSSecureTextField(string: "")
+        code.placeholderString = L("One-time host enrollment code")
+        let fields = NSStackView(views: [address, code])
+        fields.orientation = .vertical; fields.alignment = .width
+        fields.frame = NSRect(x: 0, y: 0, width: 340, height: 58)
+        alert.accessoryView = fields
+        alert.addButton(withTitle: L("Enable")); alert.addButton(withTitle: L("Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn, let url = URL(string: address.stringValue) else { return }
+        busy = true
+        Task {
+            defer { busy = false; refresh() }
+            do { try await service.enableCloud(url: url, code: code.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            catch { errorLabel.stringValue = L(error.localizedDescription) }
+        }
+    }
     func refresh() {
+        cloudButton.isEnabled = service != nil && !busy
+        cloudButton.title = service?.cloudEnabled == true ? L("Remove cloud connection…") : L("Configure cloud service…")
+        pairButton.isEnabled = service?.canPairCloud == true
+        relayButton.isEnabled = service?.cloudOnline == true && !checkingRelay
+        if service?.cloudOnline != true { relayResult = nil }
+        cloudStatus.stringValue = service?.cloudOnline == true ? L("Cloud service online") :
+            (service?.cloudEnabled == true ? L("Cloud host is offline.") : L("Internet access is off."))
         guard !busy else { return }
+        if checkingRelay { cloudStatus.stringValue = L("Checking TURN relay…") }
+        else if let relayResult, service?.cloudOnline == true { cloudStatus.stringValue = L("{0} · {1}", L("Cloud service online"), L(relayResult)) }
         helpLabel.stringValue = L("Connect using IP:port and the password for the selected authentication method. System authentication accepts only the local account running Vela and does not itself unlock the screen. Grant Vela Screen Recording and {0} access, then quit and reopen it if macOS requests it. Remote control starts and stops with Vela; its enabled setting is saved. Hiding the companion or closing Settings keeps Vela running. Browsers require certificate trust; Vela Connect asks you to verify its fingerprint.", SettingsPrivacy.controlTitle)
         do {
             let config = try files.load()
@@ -287,6 +355,7 @@ final class RemoteSettingsController: NSObject {
         catch { errorLabel.stringValue = L(error.localizedDescription) }
     }
     func reset() throws {
+        try service?.resetCloudSettings()
         var config = RemoteConfiguration()
         config.generation = UUID().uuidString
         try files.save(config)

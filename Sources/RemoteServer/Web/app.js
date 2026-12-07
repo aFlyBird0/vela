@@ -10,6 +10,8 @@ let mousePanelChoice='auto',mouseLayoutFrame=null;
 let keyboardLayout='side';
 const keyboardLayoutKey='vela.keyboardLayout';
 try{const saved=localStorage.getItem(keyboardLayoutKey);if(['side','bottom'].includes(saved))keyboardLayout=saved;}catch{}
+const touchModeKey='vela.touchMode';
+try{const saved=localStorage.getItem(touchModeKey);if(['trackpad','direct'].includes(saved))$('touch-mode').value=saved;}catch{}
 let streamInfo=null,videoCodec='H264',streamDiagnostics={},feedbackBusy=false,losslessChannel=null,frameSyncSupported=false,frameCallback=null,identityWorker=null,encodedMetadataSupported=false,disableEncodedTransform=false;
 let forceH264=false,hevcAttempted=false,hevcVerifiedLocally=false,lastVideoProgress=0,lastDecodedFrames=-1;
 let gestureZoom=1,gestureWidth=0,touchFrame=null;
@@ -79,6 +81,7 @@ function updateControlState(){
   updateVirtualControls();
   updatePrivacyControls();
   syncDisplayPreviews();
+  $('trackpad-area').setAttribute('aria-disabled',String(!ready));
 }
 function updateVirtualControls(){
   const current=displays.find(display=>display.isVirtual);
@@ -315,6 +318,9 @@ function layoutVideo(anchor=null){
 }
 new ResizeObserver(layoutVideo).observe($('screen'));
 new ResizeObserver(()=>{if(activePanel==='keyboard-panel')$('desktop').style.setProperty('--keyboard-space',`${$('keyboard-panel').offsetHeight+20}px`);}).observe($('keyboard-panel'));
+new ResizeObserver(()=>{
+  if(activePanel==='mouse-panel')$('desktop').style.setProperty('--trackpad-space',`${$('mouse-panel').offsetHeight}px`);
+}).observe($('mouse-panel'));
 $('video').addEventListener('resize',()=>{losslessReceiver.reset();layoutVideo();scheduleMouseLayout();});$('video').addEventListener('loadedmetadata',()=>{layoutVideo();scheduleMouseLayout();});
 $('zoom').addEventListener('change',()=>{release();layoutVideo();sendStreamFeedback(connectionEpoch);});
 function setGestureZoom(value,anchor){
@@ -358,6 +364,7 @@ function updateMouseLayout(){
   const dock=mousePanelCanDock();
   if(activePanel===null&&mousePanelChoice==='auto'&&dock){
     activePanel='mouse-panel';$('mouse-panel').hidden=false;
+    renderTouchControls();
     document.querySelector('[data-panel="mouse-panel"]').setAttribute('aria-expanded','true');updateControlState();
   }else if(activePanel==='mouse-panel'&&mousePanelChoice==='auto'&&!dock){
     closePanels(false);return;
@@ -371,12 +378,13 @@ function closePanels(focus=true,dismissMouse=false){
   setVirtualSettingsOpen(false);
   document.querySelectorAll('.panel').forEach(panel=>panel.hidden=true);
   document.querySelectorAll('[data-panel]').forEach(button=>button.setAttribute('aria-expanded','false'));
-  activePanel=null;$('desktop').classList.remove('keyboard-open','mouse-docked','keyboard-docked');updateControlState();if(focus)$('screen').focus({preventScroll:true});scheduleMouseLayout();
+  activePanel=null;$('desktop').classList.remove('keyboard-open','mouse-docked','keyboard-docked','trackpad-open');updateControlState();if(focus)$('screen').focus({preventScroll:true});scheduleMouseLayout();
 }
 function openPanel(id){
   const closing=activePanel===id;release();closePanels(false,closing);if(closing){$('screen').focus({preventScroll:true});return;}
   if(id==='mouse-panel')mousePanelChoice='open';
   activePanel=id;$(id).hidden=false;
+  renderTouchControls();
   if(id==='display-panel'){renderDisplayCards();$(id).querySelector('[data-close-panel]').focus({preventScroll:true});}
   $('desktop').classList.toggle('keyboard-open',id==='keyboard-panel');if(id==='keyboard-panel')$('desktop').style.setProperty('--keyboard-space',`${$('keyboard-panel').offsetHeight+20}px`);document.querySelectorAll(`[data-panel="${id}"]`).forEach(button=>button.setAttribute('aria-expanded','true'));updateControlState();updateMouseLayout();updateKeyboardLayout();
 }
@@ -619,7 +627,7 @@ for(const [index,row] of keyRows.entries()){
   }$('virtual-keyboard').append(container);
 }
 document.querySelectorAll('[data-shortcut]').forEach(button=>button.addEventListener('click',()=>shortcut(button.dataset.shortcut.split(','))));
-const desktopActions={previous:{code:'ArrowLeft',label:t("Previous desktop")},next:{code:'ArrowRight',label:t("Next desktop")},overview:{code:'ArrowUp',label:t("Mission Control")}};
+const desktopActions={previous:{code:'ArrowLeft',label:t("Previous desktop")},next:{code:'ArrowRight',label:t("Next desktop")},overview:{code:'ArrowUp',label:t("Mission Control")},windows:{code:'ArrowDown',label:t("App windows")}};
 function desktopAction(action,preserveTouches=false){
   if(!canInput()||!desktopActions[action])return;
   shortcut(['ControlLeft',desktopActions[action].code],preserveTouches);
@@ -637,14 +645,18 @@ function pointerInput(action,point=lastPoint,button=0,event={}){setPoint(point);
 function move(point,event={}){lastMove=pointerInput('move',point,0,event);if(!moveFrame)moveFrame=requestAnimationFrame(()=>{if(lastMove)send(lastMove,true);lastMove=null;moveFrame=null;});}
 function clickAt(button){for(const action of ['down','up'])send(pointerInput(action,lastPoint,button));}
 $('left-click').addEventListener('click',()=>clickAt(0));$('right-click').addEventListener('click',()=>clickAt(2));
-$('drag-toggle').addEventListener('click',()=>{dragging=!dragging;send(pointerInput(dragging?'down':'up'));$('drag-toggle').setAttribute('aria-pressed',String(dragging));updateControlState();if(dragging){if($('desktop').classList.contains('mouse-docked'))$('screen').focus({preventScroll:true});else closePanels(true,true);}});
+$('drag-toggle').addEventListener('click',()=>{dragging=!dragging;send(pointerInput(dragging?'down':'up'));$('drag-toggle').setAttribute('aria-pressed',String(dragging));updateControlState();if(dragging){if(activePanel==='mouse-panel'&&$('touch-mode').value==='trackpad')$('trackpad-area').focus({preventScroll:true});else if($('desktop').classList.contains('mouse-docked'))$('screen').focus({preventScroll:true});else closePanels(true,true);}});
 function renderTouchControls(){
+  const trackpad=$('touch-mode').value==='trackpad';
+  $('trackpad-area').hidden=!trackpad;
+  $('trackpad-guide').hidden=!trackpad;
+  $('desktop').classList.toggle('trackpad-open',trackpad&&activePanel==='mouse-panel');
   document.querySelectorAll('[data-touch-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.touchMode===$('touch-mode').value)));
   $('touch-help').textContent=$('touch-mode').value==='trackpad'?t("Slide to move. Tap to click."):t("Tap to point. Hold to drag.");
   $('view-only').textContent=viewOnly?t("Resume control"):t("View only");
   $('view-only').title=viewOnly?t("Resume keyboard and mouse control"):t("Switch to view only");
 }
-$('touch-mode').addEventListener('change',()=>{release();renderTouchControls();});
+$('touch-mode').addEventListener('change',()=>{release();try{localStorage.setItem(touchModeKey,$('touch-mode').value);}catch{}renderTouchControls();scheduleMouseLayout();});
 document.querySelectorAll('[data-touch-mode]').forEach(button=>button.addEventListener('click',()=>{$('touch-mode').value=button.dataset.touchMode;$('touch-mode').dispatchEvent(new Event('change'));}));
 function startTouchPair(){
   const pair=Core.touchPair(touches),rect=$('surface').getBoundingClientRect();
@@ -655,6 +667,18 @@ function startTouchPair(){
 }
 function updateTouchPair(gesture){
   if(touchGesture!==gesture||gesture.finished||gesture.peak!==2||touches.size!==2)return;
+  if(gesture.trackpad){
+    const pair=Core.touchPair(touches);
+    if(!pair)return;
+    if(Math.hypot(pair.x-gesture.originX,pair.y-gesture.originY)>5||Math.abs(pair.distance-gesture.originDistance)>8)gesture.moved=true;
+    if(performance.now()>=gesture.scrollAfter&&gesture.moved&&canInput()){
+      gesture.committed=true;
+      send({type:'scroll',deltaX:Math.max(-2000,Math.min(2000,(gesture.lastX-pair.x)*2)),
+        deltaY:Math.max(-2000,Math.min(2000,(gesture.lastY-pair.y)*2)),displayID:Number($('display').value),modifiers:modifiers()});
+    }
+    gesture.lastX=pair.x;gesture.lastY=pair.y;
+    return;
+  }
   const pair=Core.touchPair(touches),view=gesture.pair;
   if(!pair||!view)return;
   if(view.origin.distance<20){gesture.pair=startTouchPair();return;}
@@ -671,28 +695,59 @@ function updateTouchPair(gesture){
 }
 function flushTouchPair(){
   if(touchFrame)cancelAnimationFrame(touchFrame);touchFrame=null;
+  if(touchGesture?.trackpad&&touchGesture.peak===3){updateTouchDrag(touchGesture);return;}
   if(touchGesture?.multi)updateTouchPair(touchGesture);
 }
+function updateTouchDrag(gesture){
+  if(touchGesture!==gesture||gesture.finished||touches.size!==3||!canInput())return;
+  const points=[...touches.values()];
+  const center={x:points.reduce((sum,p)=>sum+p.x,0)/3,y:points.reduce((sum,p)=>sum+p.y,0)/3};
+  if(!gesture.down){
+    const deltas=[...gesture.origin].map(([id,p])=>{const current=touches.get(id);return {x:current.x-p.x,y:current.y-p.y};});
+    const dx=center.x-gesture.center.x,dy=center.y-gesture.center.y,distance=Math.hypot(dx,dy);
+    if(distance<6||!deltas.every(p=>Math.hypot(p.x,p.y)>4&&p.x*dx+p.y*dy>0))return;
+    send(pointerInput('down'));gesture.down=true;gesture.committed=true;
+  }
+  const rect=$('trackpad-area').getBoundingClientRect();
+  move({x:Math.max(0,Math.min(1,lastPoint.x+(center.x-gesture.center.x)/Math.max(1,rect.width))),
+    y:Math.max(0,Math.min(1,lastPoint.y+(center.y-gesture.center.y)/Math.max(1,rect.height)))});
+  gesture.center=center;
+}
 function touchStart(event){
+  const trackpad=event.currentTarget===$('trackpad-area');
+  if(touches.size&&touchGesture?.trackpad!==trackpad){release();return;}
   touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
   if(touches.size>1){
     clearTimeout(longPressTimer);
+    if(touchGesture?.multi&&touchGesture.committed){
+      if(touchGesture.down){if(lastMove)send(lastMove,true);lastMove=null;send(pointerInput('up'));touchGesture.down=false;}
+      touchGesture.finished=true;
+    }
     if(!touchGesture?.multi){
       if(touchGesture?.down||dragging)send(pointerInput('up'));
       dragging=false;$('drag-toggle').setAttribute('aria-pressed','false');
       lastMove=null;if(moveFrame)cancelAnimationFrame(moveFrame);moveFrame=null;
-      touchGesture={multi:true,peak:touches.size,scrollAfter:performance.now()+120};updateControlState();
+      touchGesture={multi:true,trackpad,peak:touches.size,scrollAfter:performance.now()+120,started:performance.now(),moved:false};updateControlState();
     }
     touchGesture.peak=Math.max(touchGesture.peak,touches.size);
+    const pair=Core.touchPair(touches);
     touchGesture.lastY=[...touches.values()].reduce((sum,p)=>sum+p.y,0)/touches.size;
-    if(touches.size===2&&touchGesture.peak===2)touchGesture.pair=startTouchPair();
+    if(touches.size===2&&touchGesture.peak===2){
+      if(trackpad)Object.assign(touchGesture,{lastX:pair.x,originX:pair.x,originY:pair.y,originDistance:pair.distance});
+      else touchGesture.pair=startTouchPair();
+    }
     if(touches.size>2&&touchFrame){cancelAnimationFrame(touchFrame);touchFrame=null;}
+    if(trackpad&&touches.size===3&&!touchGesture.finished){
+      touchGesture.origin=new Map(touches);
+      const points=[...touches.values()];
+      touchGesture.center={x:points.reduce((sum,p)=>sum+p.x,0)/3,y:points.reduce((sum,p)=>sum+p.y,0)/3};
+    }
     if(touches.size===4&&!touchGesture.finished)touchGesture.origin=new Map(touches);
     if(touches.size>4)touchGesture.finished=true;
     return;
   }
-  const direct=$('touch-mode').value==='direct',point=Core.point($('surface').getBoundingClientRect(),event.clientX,event.clientY,true);
-  touchGesture={x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,moved:false,down:false,input:canInput()&&(!direct||!!Core.point($('surface').getBoundingClientRect(),event.clientX,event.clientY))};
+  const direct=!trackpad&&$('touch-mode').value==='direct',point=Core.point($('surface').getBoundingClientRect(),event.clientX,event.clientY,true);
+  touchGesture={trackpad,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,moved:false,down:false,input:canInput()&&(!direct||!!Core.point($('surface').getBoundingClientRect(),event.clientX,event.clientY))};
   if(!touchGesture.input)return;
   if(direct&&point)setPoint(point);
   $('remote-cursor').hidden=false;
@@ -703,8 +758,10 @@ function touchMove(event){
   if(touchGesture.multi){
     if(touchGesture.finished)return;
     if(touches.size===4&&touchGesture.origin){
-      const action=Core.fourFingerAction(touchGesture.origin,touches);
+      const action=Core.fourFingerAction(touchGesture.origin,touches,touchGesture.trackpad);
       if(action){touchGesture.finished=true;desktopAction(action,true);}
+    }else if(touchGesture.trackpad&&touches.size===3&&touchGesture.peak===3){
+      if(!touchFrame){const gesture=touchGesture;touchFrame=requestAnimationFrame(()=>{touchFrame=null;updateTouchDrag(gesture);});}
     }else if(touches.size===2&&touchGesture.peak===2){
       // Process both pointer updates together so parallel finger motion is not mistaken for a pinch.
       if(!touchFrame){const gesture=touchGesture;touchFrame=requestAnimationFrame(()=>{touchFrame=null;updateTouchPair(gesture);});}
@@ -714,20 +771,41 @@ function touchMove(event){
   if(!canInput()||!touchGesture.input)return;
   const dx=event.clientX-touchGesture.x,dy=event.clientY-touchGesture.y;
   if(Math.hypot(event.clientX-touchGesture.startX,event.clientY-touchGesture.startY)>5){touchGesture.moved=true;clearTimeout(longPressTimer);}
-  if($('touch-mode').value==='direct'&&touchGesture.moved&&!touchGesture.down&&!touchGesture.long&&!dragging){send(pointerInput('down'));touchGesture.down=true;}
+  const direct=!touchGesture.trackpad&&$('touch-mode').value==='direct';
+  if(direct&&touchGesture.moved&&!touchGesture.down&&!touchGesture.long&&!dragging){send(pointerInput('down'));touchGesture.down=true;}
   const rect=$('surface').getBoundingClientRect();let point;
-  if($('touch-mode').value==='direct')point=Core.point(rect,event.clientX,event.clientY,true);
-  else point={x:Math.max(0,Math.min(1,lastPoint.x+dx/Math.max(1,rect.width))),y:Math.max(0,Math.min(1,lastPoint.y+dy/Math.max(1,rect.height)))};
+  if(direct)point=Core.point(rect,event.clientX,event.clientY,true);
+  else {
+    const bounds=touchGesture.trackpad?$('trackpad-area').getBoundingClientRect():rect;
+    point={x:Math.max(0,Math.min(1,lastPoint.x+dx/Math.max(1,bounds.width))),y:Math.max(0,Math.min(1,lastPoint.y+dy/Math.max(1,bounds.height)))};
+  }
   if(point)move(point);touchGesture.x=event.clientX;touchGesture.y=event.clientY;
 }
 function touchEnd(event){
   clearTimeout(longPressTimer);if(!touches.has(event.pointerId))return;
-  if(touches.size===2)flushTouchPair();
+  if(touches.size===2||touchGesture?.trackpad&&touches.size===3)flushTouchPair();
+  if(moveFrame)cancelAnimationFrame(moveFrame);moveFrame=null;
+  if(lastMove)send(lastMove,true);lastMove=null;
   touches.delete(event.pointerId);
-  if(touchGesture?.multi){if(touchGesture.viewUpdated)sendStreamFeedback(connectionEpoch);touchGesture.finished=true;if(!touches.size)touchGesture=null;return;}
+  if(touchGesture?.multi){
+    if(touchGesture.down){send(pointerInput('up'));touchGesture.down=false;}
+    if(touchGesture.trackpad&&!touchGesture.finished&&touchGesture.peak===2&&!touchGesture.moved&&performance.now()-touchGesture.started<350&&canInput())clickAt(2);
+    if(touchGesture.viewUpdated)sendStreamFeedback(connectionEpoch);touchGesture.finished=true;if(!touches.size)touchGesture=null;return;
+  }
   if(canInput()&&touchGesture?.input&&!touchGesture.multi&&!touchGesture.long){if(touchGesture.down)send(pointerInput('up'));else if(!touchGesture.moved&&!dragging)clickAt(0);}
   if(!touches.size)touchGesture=null;
 }
+const trackpadArea=$('trackpad-area');
+trackpadArea.addEventListener('pointerdown',event=>{
+  if(trackpadArea.hidden||!canInput()||event.pointerType==='mouse'&&event.button!==0)return;
+  event.preventDefault();trackpadArea.focus({preventScroll:true});trackpadArea.setPointerCapture(event.pointerId);touchStart(event);
+});
+trackpadArea.addEventListener('pointermove',event=>{if(touches.has(event.pointerId)){event.preventDefault();touchMove(event);}});
+trackpadArea.addEventListener('pointerup',event=>{event.preventDefault();touchEnd(event);scheduleMouseLayout();});
+trackpadArea.addEventListener('pointercancel',release);
+trackpadArea.addEventListener('lostpointercapture',event=>{if(touches.has(event.pointerId))release();});
+trackpadArea.addEventListener('contextmenu',event=>event.preventDefault());
+trackpadArea.addEventListener('keydown',event=>{if(event.code==='Space'&&canInput()){event.preventDefault();if(!event.repeat)clickAt(0);}});
 $('screen').addEventListener('pointerdown',event=>{
   if(event.pointerType==='touch'){
     if(!connected||sessionInfo?.recovering||sessionInfo?.requiresAccountVerification||sessionInfo?.state==='unavailable')return;
@@ -763,7 +841,7 @@ $('screen').addEventListener('keyup',event=>{if(!heldKeys.has(event.code))return
 $('screen').addEventListener('blur',release);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&activePanel){event.preventDefault();release();closePanels(true,true);}});
 window.addEventListener('blur',release);document.addEventListener('visibilitychange',()=>{if(document.hidden)release();else scheduleMouseLayout();syncDisplayPreviews();});window.addEventListener('pagehide',()=>{release();stopDisplayPreviews();if(peer)peer.close();});
-VelaI18n.ready.then(async()=>{VelaI18n.apply();updateControlState();await refreshAuthentication();await resumeRememberedBrowser();});
+VelaI18n.ready.then(async()=>{VelaI18n.apply();renderTouchControls();updateControlState();await refreshAuthentication();await resumeRememberedBrowser();});
 window.addEventListener('vela-language-change',()=>{if(activePanel==='display-panel')renderDisplayCards();updateControlState();updateVirtualSummary();updateFullscreen();renderQuality();renderTouchControls();if(connected)renderSessionOverlay();});
 
 // Decorative login scene. Its clock stops while the page or login is hidden.

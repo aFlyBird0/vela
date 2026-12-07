@@ -93,6 +93,10 @@ Hover over the companion and click **Disconnect physical displays** to start a f
 
 When the countdown ends, Vela keeps the black cover in place while it prepares one temporary virtual display per physical display and disconnects the physical outputs. The desktop stays unlocked and awake. Once the physical outputs are disconnected, move the Mac’s mouse or trackpad, or press a key, to restore the original layout. This action requires **Input Monitoring** and works with remote access off. An authenticated remote controller can switch between the virtual displays while they are active.
 
+Under **Settings → Awake → When restoring physical displays**, choose **Show desktop** (the default), **Show macOS lock screen**, or **Show Vela Privacy Screen**. The macOS lock option locks the current session before enabling the physical outputs. The Vela Privacy Screen covers the physical displays while keeping the macOS session, virtual displays, and remote video active. Click **Unlock Physical Displays…** to verify with Touch ID or your Mac password through the macOS prompt. Vela pauses remote keyboard and mouse input until the original display layout is restored. The selection applies when you next start a blackout.
+
+The Vela Privacy Screen is an application window. An abnormal exit can expose desktop content before the recovery watchdog locks macOS. Use **Show macOS lock screen** for system-level locking.
+
 Manual and Agent keep-awake share the selected mode. Agent working detection uses a `caffeinate` child process or roughly 60 seconds of CPU activity; choose process-presence mode for low-CPU network waits. Detection is local to the current user, so remote or container processes are not visible.
 
 Settings include duration, idle threshold, Agent grace time, battery threshold, custom agent names, login startup, appearance, and language. Keep-awake starts off after relaunch; explicitly enabled remote control resumes with the app.
@@ -111,7 +115,11 @@ Closed-lid sessions request administrator approval and temporarily manage `pmset
 
 The selected macOS account is the local account running Vela. Its password is verified by macOS and is not stored. Touch ID and Apple ID passwords are not supported. For an ordinary locked session, remote access shows the real macOS lock screen; click its password field and enter the Mac password to unlock. This does not cover FileVault or the first login after boot.
 
-Remote control needs direct network reachability over LAN or VPN. Vela does not configure router forwarding, a cloud relay, public STUN, or TURN. HTTPS provides the page and signaling; WebRTC negotiates its media ports, preferably UDP.
+Address-based connections use direct LAN or VPN reachability. HTTPS carries the page and signaling. WebRTC negotiates media ports with a preference for UDP.
+
+### Self-hosted internet access
+
+Deploy the [Cloudflare signaling service](self-host/cloudflare/README.md) in your account, then pair Vela Connect over your local network. Select the saved Mac from outside the home network. WebRTC uses direct connectivity when available and Cloudflare TURN for relayed connections.
 
 ## Streaming quality
 
@@ -124,6 +132,8 @@ When content stops changing, a bounded refinement burst restores detail before r
 **Lossless text enhancement** is on by default in both controllers. Each controller remembers your choice. It sends bounded PNG tiles from RGB capture only on a stable, uncongested desktop with sufficient measured bandwidth. H.264 in-band frame identities ensure tiles match the received video; incompatible browsers continue with video only. Tile traffic is capped at 10% of estimated bandwidth, at most 2 Mbps, and may cover only part of a large desktop. Frequent content changes can postpone it. Language changes preserve connections and selections.
 
 Vela supplies hardware-only VideoToolbox HEVC adapters for the H.265 SDP/RTP support in pinned WebRTC 154.0.0. Vela Connect first validates a synthetic 4K adapter round trip; the host enables HEVC only after its own validation and peer opt-in. Browsers additionally require WebRTC H.265 Main-profile capabilities and a hardware-efficient WebRTC decoding capability result. H.264 remains available when either end lacks support, negotiation/initialization fails, or decoded frames stop progressing for six seconds outside session recovery. The displayed codec follows actual RTP statistics. HEVC uses the 8-bit Main profile. Controllers that can synchronize lossless enhancement use H.264 while the option is on. See [HEVC acceptance](Design/vela-hevc-end-to-end-2026-11-04.md) for verified results and limits.
+
+In the browser, open **Mouse and touch** and choose **Trackpad** to use a dedicated control area. Slide one finger to move the pointer, tap to click, tap with two fingers or hold to right-click, and slide two fingers to scroll in either direction. Slide three fingers together to drag, then lift to release. Swipe four fingers left or right to switch desktops, up for Mission Control, or down for app windows. Two quick one-finger taps double-click. The drag button also holds the left mouse button while you move. The pad scrolls remote content even when the video is zoomed. **Direct touch** hides the pad and lets you point on the video. The browser remembers the mode.
 
 ## Virtual and physical displays
 
@@ -171,6 +181,6 @@ See [AGENTS.md](AGENTS.md) for architecture, localization conventions, and agent
 
 - Vela retains the existing `app.aiomni.awakepet` and `app.aiomni.awakepet.remoteviewer` bundle identifiers to preserve signing identity and system permissions. Keep the same signing certificate; a changed installation path can still require macOS approval.
 - Existing `~/Library/Application Support/AwakePet/RemoteControl` data is reused in place, including its certificate and runtime lock. New installs use `~/Library/Application Support/Vela/RemoteControl`. The rename does not reset passwords or generate new certificates by itself.
-- No audio, file transfer, clipboard synchronization, cloud relay, or pre-login access is implemented. Remote control does not itself keep a closed lid awake.
+- No audio, file transfer, clipboard synchronization, or pre-login access is implemented. Remote control does not itself keep a closed lid awake.
 - The existing companion shapes, expressions, and animation sequences are preserved. Run `python3 scripts/check-companion.py` to check asset integrity. Asset provenance and upstream usage restrictions are documented in [ThirdPartyNotices.txt](Resources/ThirdPartyNotices.txt), which is bundled with the app; these assets are not relicensed by Vela.
 - Older files under `Design/` record historical development and acceptance results. They can contain the previous product name and superseded behavior.

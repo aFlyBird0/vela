@@ -10,8 +10,12 @@ public struct RememberedBrowsers: Sendable {
         let issued: Date
         let expires: Date
     }
-    public init(files: RemoteFiles) { self.files = files }
-    public var url: URL { files.directory.appendingPathComponent("remembered-browsers.json") }
+    public enum Scope: Sendable { case browser, cloud }
+    private let scope: Scope
+    public init(files: RemoteFiles, scope: Scope = .browser) { self.files = files; self.scope = scope }
+    public var url: URL {
+        files.directory.appendingPathComponent(scope == .browser ? "remembered-browsers.json" : "remembered-cloud.json")
+    }
 
     public static func binding(configuration: RemoteConfiguration, fingerprint: String) throws -> String {
         struct Binding: Encodable {

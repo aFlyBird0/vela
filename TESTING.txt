@@ -126,6 +126,16 @@ Intrusive live tests are not routine validation:
   the trackpad, or press a key and verify the original primary display, modes,
   arrangement, and mirroring return. Repeat with remote access off, and exercise
   normal exit and recovery from app termination on a test desktop.
+  In Settings → Awake, select Show macOS lock screen. Trigger local recovery
+  and verify the system lock screen appears on the restored physical displays
+  before any unlocked desktop content. Verify the system unlocks normally.
+  Select Show Vela Privacy Screen and repeat with remote access on and off.
+  Verify all physical displays show the privacy screen, including a previously
+  mirrored display. While the macOS prompt is visible, verify the remote video
+  still targets a virtual display and remote keyboard and mouse input stops.
+  Cancel authentication, retry with Touch ID and the Mac password, and verify
+  the original layout returns after successful authentication. On a test
+  desktop, check the watchdog's macOS lock fallback after app termination.
 - --remote-session-probe / --remote-web-probe may require real capture/input access.
   Historical detach/lock-first prototypes can switch sessions and require local login.
 - --remote-display-watchdog is an internal temporary recovery process, not a normal
@@ -302,3 +312,11 @@ It builds inert test bundles in a temporary directory, replaces one fixture,
 and relaunches it through LaunchServices. It does not touch installed apps,
 start a remote host, capture input, or acquire keep-awake assertions.
 No signing credentials are printed or stored in the fixtures.
+
+Self-hosted internet access
+  From self-host/cloudflare, run npm ci, npm test and npm run deploy -- --dry-run.
+  These run locally with temporary registrations and a simulated TURN upstream.
+  Swift tests cover signaling encryption and independent browser/cloud grants.
+  The real-device procedure in self-host/cloudflare/README.md requires a deployed
+  Worker and two Macs. Test TURN on the host checks relay allocation. Launching
+  the paired controller with --cloud-relay-test exercises a relay-only session.

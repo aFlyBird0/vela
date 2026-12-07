@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let injectedRemoteSettings: RemoteSettingsController?
     private var remoteRuntime: RemoteHostRuntime?
     private var companionBlackoutTask: Task<Void, Never>?
+    private var blackoutPrivacyScreen: BlackoutPrivacyScreen?
     private var terminationSignals: [DispatchSourceSignal] = []
 
     init(defaults: UserDefaults = .standard, remoteSettings: RemoteSettingsController? = nil) {
@@ -99,7 +100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pet.onBlackout = { [weak self] in self?.beginCompanionBlackout() }
                 runtime.service.onCompanionBlackoutChange = { [weak self] active in
                     self?.pet.setBlackout(active: active, starting: self?.companionBlackoutTask != nil)
+                    if !active {
+                        self?.blackoutPrivacyScreen?.close()
+                        self?.blackoutPrivacyScreen = nil
+                    }
                 }
+                runtime.service.onCompanionAuthenticationRequested = { [weak self] in self?.showBlackoutPrivacyScreen() }
                 pet.setBlackout(active: false)
                 remoteSettings = RemoteSettingsController(files: runtime.service.files, service: runtime.service)
                 for number in [SIGTERM, SIGINT] {
@@ -653,6 +659,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
         }
+        let recovery = BlackoutRecoveryPreference.load(from: defaults)
+        if recovery == .privacyScreen && !BlackoutPrivacyScreen.canAuthenticate {
+            showError(L("macOS authentication is unavailable for the Vela Privacy Screen."))
+            return
+        }
         pet.setBlackout(active: false, starting: true)
         companionBlackoutTask = Task { [weak self] in
             guard let self else { return }
@@ -666,7 +677,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try countdown.start { [weak self] in self?.companionBlackoutTask?.cancel() }
                 try await countdown.waitForCompletion()
                 try Task.checkCancellation()
-                try await service.beginCompanionBlackout()
+                try await service.beginCompanionBlackout(lockBeforeRestore: recovery == .systemLockScreen,
+                                                         localAuthentication: recovery == .privacyScreen)
             } catch is CancellationError {
             } catch {
                 countdown.stop()
@@ -674,6 +686,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.showError(L(error.localizedDescription))
                 }
             }
+        }
+    }
+
+    private func showBlackoutPrivacyScreen() {
+        guard blackoutPrivacyScreen == nil, let service = remoteRuntime?.service, !terminationPending else { return }
+        let screen = BlackoutPrivacyScreen(restore: { [weak service] verified in
+            await service?.finishCompanionAuthentication(verified: verified) ?? false
+        })
+        blackoutPrivacyScreen = screen
+        Task {
+            await screen.show(reconnect: { try service.reconnectCompanionAuthenticationDisplays() },
+                              displaysReady: { service.companionAuthenticationDisplaysReady })
         }
     }
 
@@ -703,6 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         duty.batteryFloor = 20
         keepAwakeMode = .display
         defaults.removeObject(forKey: Self.keepAwakeModeKey)
+        defaults.removeObject(forKey: BlackoutRecoveryPreference.key)
         Task { await agentMonitor.setCustomNames([]) }
         watchSettings?.refresh()
         defaults.removeObject(forKey: AppAppearance.preferenceKey)

@@ -53,14 +53,17 @@ public final class RemotePeer: NSObject {
     private var sender: RTCRtpSender?
     private var lastMaximumBitrate: Int?
 
-    public convenience init(sendingVideo: Bool, allowHEVC: Bool = false) throws {
-        try self.init(sendingVideo: sendingVideo, allowHEVC: allowHEVC, encoderFactory: nil)
+    public convenience init(sendingVideo: Bool, allowHEVC: Bool = false, iceServers: [CloudICE] = [], relayOnly: Bool = false) throws {
+        try self.init(sendingVideo: sendingVideo, allowHEVC: allowHEVC, encoderFactory: nil, iceServers: iceServers, relayOnly: relayOnly)
     }
-    init(sendingVideo: Bool, allowHEVC: Bool, encoderFactory: RTCVideoEncoderFactory?) throws {
+    init(sendingVideo: Bool, allowHEVC: Bool, encoderFactory: RTCVideoEncoderFactory?, iceServers: [CloudICE] = [], relayOnly: Bool = false) throws {
         super.init()
         let configuration = RTCConfiguration()
         configuration.sdpSemantics = .unifiedPlan
-        configuration.iceServers = [] // LAN only: no third-party discovery or relay traffic.
+        configuration.iceServers = iceServers.map {
+            RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential)
+        }
+        if relayOnly && !iceServers.isEmpty { configuration.iceTransportPolicy = .relay }
         configuration.disableIPV6OnWiFi = false
         configuration.continualGatheringPolicy = .gatherContinually
         configuration.bundlePolicy = .maxBundle
@@ -178,7 +181,10 @@ public final class RemotePeer: NSObject {
                 let values = report.statistics.values.filter { allowed.contains($0.type) }.map { stat in
                     var values = stat.values.mapValues { String(describing: $0) }
                     if stat.type == "candidate-pair" {
-                        let safe = ["state", "nominated", "currentRoundTripTime", "availableOutgoingBitrate", "bytesSent", "bytesReceived"]
+                        let candidateIDs = ["localCandidateId", "remoteCandidateId"].compactMap { stat.values[$0] as? String }
+                        let types = candidateIDs.compactMap { report.statistics[$0]?.values["candidateType"] as? String }
+                        if types.count == 2 { values["relay"] = types.contains("relay") ? "true" : "false" }
+                        let safe = ["state", "nominated", "relay", "currentRoundTripTime", "availableOutgoingBitrate", "bytesSent", "bytesReceived"]
                         values = values.filter { safe.contains($0.key) }
                     }
                     if stat.type == "transport" {
