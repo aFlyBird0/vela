@@ -9,6 +9,10 @@ if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog")
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in exit(await PhysicalDisplayWatchdog.run(directory: URL(fileURLWithPath: CommandLine.arguments[index+1]))) }
     app.run()
+} else if CommandLine.arguments.contains("--replacement-mode-probe") {
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in exit(await runReplacementModeProbe()) }
+    app.run()
 } else if let index = CommandLine.arguments.firstIndex(of: "--physical-blackout-probe"), CommandLine.arguments.count > index + 1 {
     app.setActivationPolicy(.accessory)
     Task { @MainActor in exit(await runPhysicalBlackoutProbe(directory: URL(fileURLWithPath: CommandLine.arguments[index+1]))) }

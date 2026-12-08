@@ -17,6 +17,34 @@ private final class BlackoutProbeWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 }
 
+/// Create only replacement displays. This probe never disables or mirrors an output.
+@MainActor
+func runReplacementModeProbe() async -> Int32 {
+    var displays: [UInt32: VirtualDisplay] = [:]
+    defer { displays.values.forEach { $0.close() } }
+    do {
+        let snapshot = try PhysicalDisplaySnapshot()
+        for physical in snapshot.configurations.keys.sorted() {
+            let display = try snapshot.makeReplacement(for: physical)
+            displays[physical] = display
+            try await display.prepare()
+        }
+        // Read all outputs together after the last insertion has settled.
+        try await Task.sleep(for: .milliseconds(500))
+        for physical in displays.keys.sorted() {
+            guard let display = displays[physical], let expected = snapshot.configurations[physical],
+                  CGDisplayIsOnline(physical) != 0, let actual = CGDisplayCopyDisplayMode(display.id) else { return 1 }
+            print("physical=\(physical) replacement=\(display.id) logical=\(actual.width)x\(actual.height) pixels=\(actual.pixelWidth)x\(actual.pixelHeight)")
+            guard actual.width == expected.logicalWidth, actual.height == expected.logicalHeight,
+                  actual.pixelWidth == expected.width, actual.pixelHeight == expected.height else { return 1 }
+        }
+        return 0
+    } catch {
+        print(error.localizedDescription)
+        return 1
+    }
+}
+
 @MainActor
 func runPhysicalBlackoutProbe(directory: URL) async -> Int32 {
     var displays: [VirtualDisplay] = []
@@ -36,8 +64,8 @@ func runPhysicalBlackoutProbe(directory: URL) async -> Int32 {
         let snapshot = companion ? try PhysicalDisplaySnapshot() : nil
         var replacements: [UInt32: UInt32] = [:]
         if let snapshot {
-            for (id, configuration) in snapshot.configurations.sorted(by: { $0.key < $1.key }) {
-                let display = try VirtualDisplay(configuration: configuration)
+            for id in snapshot.configurations.keys.sorted() {
+                let display = try snapshot.makeReplacement(for: id)
                 displays.append(display)
                 try await display.prepare()
                 replacements[id] = display.id

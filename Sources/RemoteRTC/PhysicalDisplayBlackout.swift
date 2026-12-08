@@ -44,11 +44,15 @@ public struct PhysicalDisplaySnapshot {
     fileprivate let mainID: UInt32
     public let configurations: [UInt32: VirtualDisplayConfiguration]
     public let privacyConfigurations: [UInt32: VirtualDisplayConfiguration]
+    public let desktopBounds: [UInt32: CGRect]
 
     public init() throws {
         guard let ids = BlackoutLayout.onlineDisplays() else { throw RemoteError.message("Unable to read the display layout.") }
         mainID = CGMainDisplayID()
         displays = try ids.map(BlackoutDisplay.init)
+        desktopBounds = Dictionary(uniqueKeysWithValues: displays.filter {
+            $0.mirror == kCGNullDirectDisplay && CGDisplayIsActive($0.id) != 0
+        }.map { ($0.id, CGDisplayBounds($0.id)) })
         var configurations: [UInt32: VirtualDisplayConfiguration] = [:]
         var privacyConfigurations: [UInt32: VirtualDisplayConfiguration] = [:]
         for display in displays {
@@ -72,12 +76,27 @@ public struct PhysicalDisplaySnapshot {
         self.privacyConfigurations = privacyConfigurations
     }
 
+    public func makeReplacement(for physical: CGDirectDisplayID) throws -> VirtualDisplay {
+        guard let configuration = configurations[physical] else { throw RemoteError.message("Unable to identify the physical displays.") }
+        return try VirtualDisplay(configuration: configuration, physicalSource: physical)
+    }
+
     nonisolated static func replacementMode(width: Int, height: Int, pixelWidth: Int, pixelHeight: Int) -> VirtualDisplayConfiguration {
-        if width * 2 == pixelWidth, height * 2 == pixelHeight {
-            let exact = VirtualDisplayConfiguration(width: pixelWidth, height: pixelHeight, hiDPI: true)
+        let retina = width * 2 == pixelWidth && height * 2 == pixelHeight
+        let oneToOne = width == pixelWidth && height == pixelHeight
+        if (retina || oneToOne), pixelWidth.isMultiple(of: 2), pixelHeight.isMultiple(of: 2),
+           pixelWidth >= 640, pixelHeight >= 480, !retina || (width >= (height > width ? 480 : 640) && height >= (height > width ? 640 : 480)) {
+            return .init(width: pixelWidth, height: pixelHeight, hiDPI: retina)
+        }
+        // Preserve the logical desktop for unusual modes that cannot be represented
+        // with even backing pixels at the original scale. These use the ordinary budget.
+        if !width.isMultiple(of: 2) || !height.isMultiple(of: 2) {
+            let exact = VirtualDisplayConfiguration(width: width * 2, height: height * 2, hiDPI: true)
             if (try? exact.validate()) != nil { return exact }
         }
-        // Preserve desktop points even when the source's Retina backing exceeds the pixel budget.
+        let roundedUp = VirtualDisplayConfiguration(width: max(640, width + width % 2),
+                                                    height: max(480, height + height % 2), hiDPI: false)
+        if (try? roundedUp.validate()) != nil { return roundedUp }
         let w = Double(max(1, width)), h = Double(max(1, height))
         let scale = min(1, 3840 / w, 3840 / h, sqrt(Double(3840 * 2160) / (w * h)))
         return .init(width: max(640, Int(w * scale / 2) * 2),
@@ -156,7 +175,15 @@ public struct BlackoutLayout: Codable, Sendable {
         self.lockBeforeRestore = lockBeforeRestore
         self.localAuthentication = localAuthentication
         self.replacements = replacements
-        replacementDisplays = try ids.map(BlackoutDisplay.init)
+        let prepared = try ids.map(BlackoutDisplay.init)
+        for (source, target) in replacements {
+            guard let requested = snapshot.configurations[source], let mode = prepared.first(where: { $0.id == target }),
+                  mode.width == requested.logicalWidth, mode.height == requested.logicalHeight,
+                  mode.pixelWidth == requested.width, mode.pixelHeight == requested.height else {
+                throw RemoteError.message("The virtual display resolution did not match the request. Creation canceled.")
+            }
+        }
+        replacementDisplays = prepared
         authenticationDisplays = nil
         authenticationDisplay = try authenticationDisplayID.map(BlackoutDisplay.init)
     }
@@ -271,6 +298,18 @@ public struct BlackoutLayout: Codable, Sendable {
     public var onlyVirtualOnline: Bool {
         CGMainDisplayID() == virtualID &&
             Self.onlineDisplays().map(Set.init) == expectedBefore.subtracting(disabledIDs) && virtualMirrorsMatch
+    }
+
+    fileprivate var replacementModesMatch: Bool {
+        guard let replacements, let replacementDisplays else { return true }
+        // Mirror followers take the leader's effective geometry in the final topology.
+        return displays.filter { $0.mirror == kCGNullDirectDisplay }.allSatisfy { physical in
+            guard let target = replacements[physical.id] else { return true }
+            guard let prepared = replacementDisplays.first(where: { $0.id == target }),
+                  let current = CGDisplayCopyDisplayMode(target) else { return false }
+            return current.width == prepared.width && current.height == prepared.height &&
+                current.pixelWidth == prepared.pixelWidth && current.pixelHeight == prepared.pixelHeight
+        }
     }
 
     private var virtualMirrorsMatch: Bool {
@@ -802,10 +841,18 @@ public final class PhysicalDisplayBlackout {
             if saved.replacements != nil {
                 try Data().write(to: directory.appendingPathComponent("committed"), options: .atomic)
             }
+            var matchingSamples = 0
             for _ in 0..<30 {
                 guard process === child, mayCommit() else { throw RemoteError.message("Connection canceled.") }
-                if isIsolated { return }
+                if isIsolated {
+                    if saved.replacements == nil { return }
+                    matchingSamples = saved.replacementModesMatch ? matchingSamples + 1 : 0
+                    if matchingSamples == 3 { return }
+                } else { matchingSamples = 0 }
                 try await Task.sleep(for: .milliseconds(100))
+            }
+            if isIsolated && !saved.replacementModesMatch {
+                throw RemoteError.message("The virtual display resolution did not match the request. Creation canceled.")
             }
             throw RemoteError.message("The system did not disable all physical displays.")
         } catch {

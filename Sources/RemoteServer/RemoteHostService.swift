@@ -608,7 +608,13 @@ public final class RemoteHostService {
     }
     private func releasePower() { if let powerAssertion { IOPMAssertionRelease(powerAssertion) }; powerAssertion = nil }
 
-    public func beginCompanionBlackout(lockBeforeRestore: Bool = false,
+    public func captureCompanionWindowLayout() async -> CompanionWindowLayout? {
+        guard let snapshot = try? PhysicalDisplaySnapshot() else { return nil }
+        return await CompanionWindowLayout.capture(screens: snapshot.desktopBounds)
+    }
+
+    public func beginCompanionBlackout(windowLayout initialWindowLayout: CompanionWindowLayout? = nil,
+                                       lockBeforeRestore: Bool = false,
                                        preparePrivacyScreen: ((UInt32) async throws -> Void)? = nil,
                                        coverDisplayTransition: ((VirtualDisplayConfiguration?) async throws -> Void)? = nil) async throws {
         let localAuthentication = preparePrivacyScreen != nil
@@ -640,21 +646,32 @@ public final class RemoteHostService {
                 current.loginDone && current.onConsole && !current.locked
         }
         var replacements: [UInt32: VirtualDisplay] = [:]
+        var windowLayout: CompanionWindowLayout?
         do {
             guard mayCommit() else {
                 throw RemoteError.message("The current user session or virtual display is unavailable.")
             }
-            try await coverDisplayTransition?(nil)
             // A previous private recovery may have to lock the console. Leave
             // that to its existing recovery path before starting a local action.
             try await blackout.recoverPreviousSession(allowLock: false)
             let snapshot = try PhysicalDisplaySnapshot()
+            if let initialWindowLayout, initialWindowLayout.screens == snapshot.desktopBounds {
+                windowLayout = initialWindowLayout
+            } else {
+                windowLayout = await CompanionWindowLayout.capture(screens: snapshot.desktopBounds)
+            }
+            try await coverDisplayTransition?(nil)
             for (id, configuration) in snapshot.configurations.sorted(by: { $0.key < $1.key }) {
+                let originalMode = CGDisplayCopyDisplayMode(id)
                 try await coverDisplayTransition?(configuration)
                 guard mayCommit() else { throw RemoteError.message("Virtual display creation canceled.") }
-                let display = try VirtualDisplay(configuration: configuration)
+                let display = try snapshot.makeReplacement(for: id)
                 try await display.prepare(mayConfigure: mayCommit)
                 replacements[id] = display
+                record("companion-display-mode", ["stage": "prepared", "physical": String(id), "virtual": String(display.id),
+                    "original": Self.modeDescription(originalMode),
+                    "requested": "\(configuration.logicalWidth)x\(configuration.logicalHeight)@\(configuration.width)x\(configuration.height)",
+                    "actual": Self.modeDescription(CGDisplayCopyDisplayMode(display.id))])
             }
             if let preparePrivacyScreen {
                 let modes = snapshot.privacyConfigurations.values
@@ -694,6 +711,31 @@ public final class RemoteHostService {
             throw error
         }
         companionDisplays = replacements
+        for (physical, display) in replacements {
+            record("companion-display-mode", ["stage": "disconnected", "physical": String(physical),
+                "virtual": String(display.id), "actual": Self.modeDescription(CGDisplayCopyDisplayMode(display.id))])
+        }
+        if let windowLayout, mayCommit(), blackout.isIsolated {
+            // Give WindowServer and applications time to process the display
+            // change before correcting positions, while capture is still paused.
+            try? await Task.sleep(for: .milliseconds(150))
+            if mayCommit(), blackout.isIsolated {
+                let result = await windowLayout.moveToReplacements(replacements.mapValues(\.id))
+                record("companion-window-layout", ["visible": String(windowLayout.visibleCount),
+                                                   "initiallySaved": String(windowLayout.initialWindowCount),
+                                                   "saved": String(result.saved), "placed": String(result.placed),
+                                                   "resolvedAfterSwitch": String(result.resolvedAfterSwitch),
+                                                   "unresolved": String(result.unresolved),
+                                                   "alternateLookupOwners": result.alternateLookupOwners,
+                                                   "placements": result.placementDetails,
+                                                   "unresolvedLookups": result.unresolvedLookups,
+                                                   "captureTimedOut": String(windowLayout.captureTimedOut)])
+            }
+        }
+        guard companionBlackoutActive, mayCommit(), blackout.isIsolated else {
+            await restoreCompanionBlackout()
+            return
+        }
         let recovery = localAuthentication ? "privacyScreen" : lockBeforeRestore ? "systemLockScreen" : "desktop"
         record("companion-blackout-started", ["recovery": recovery])
         if peer != nil {
@@ -701,10 +743,14 @@ public final class RemoteHostService {
                 ?? (selectedDisplayID.flatMap { CGDisplayIsOnline($0) != 0 ? $0 : nil }) ?? CGMainDisplayID()
             retargetCompanionCapture(to: id)
         }
-        if !mayCommit() { await restoreCompanionBlackout(); return }
         status.message = "Physical displays are off. Local input restores them."
         onCompanionBlackoutChange?(true)
         publish()
+    }
+
+    private static func modeDescription(_ mode: CGDisplayMode?) -> String {
+        guard let mode else { return "unavailable" }
+        return "\(mode.width)x\(mode.height)@\(mode.pixelWidth)x\(mode.pixelHeight)"
     }
 
     private func releaseCompanionDisplayAssertion() {

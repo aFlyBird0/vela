@@ -736,9 +736,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             do {
                 try countdown.start { [weak self] in self?.companionBlackoutTask?.cancel() }
-                try await countdown.waitForCompletion()
+                let initialWindowCapture = Task { await service.captureCompanionWindowLayout() }
+                var latestWindowCapture: Task<CompanionWindowLayout?, Never>?
+                defer {
+                    initialWindowCapture.cancel()
+                    latestWindowCapture?.cancel()
+                }
+                try await countdown.waitForCompletion {
+                    latestWindowCapture = Task { await service.captureCompanionWindowLayout() }
+                }
+                let initialWindowLayout = await initialWindowCapture.value
+                let latestWindowLayout = await latestWindowCapture?.value
+                let windowLayout = await initialWindowLayout?.refreshed(with: latestWindowLayout) ?? latestWindowLayout
                 try Task.checkCancellation()
-                try await service.beginCompanionBlackout(lockBeforeRestore: recovery == .systemLockScreen,
+                try await service.beginCompanionBlackout(windowLayout: windowLayout,
+                    lockBeforeRestore: recovery == .systemLockScreen,
                     preparePrivacyScreen: privacyScreen.map { screen in
                         { id in try await screen.prepare(on: id) }
                     }, coverDisplayTransition: { try await countdown.prepareDisplayTransition(for: $0) })

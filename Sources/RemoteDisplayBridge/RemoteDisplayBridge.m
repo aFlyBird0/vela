@@ -84,10 +84,9 @@ bool APVirtualDisplayIsAvailable(void) {
     return true;
 }
 
-APVirtualDisplayRef APVirtualDisplayCreate(uint32_t width, uint32_t height, bool hiDPI, uint32_t serial) {
+static APVirtualDisplayRef APCreateVirtualDisplay(uint32_t width, uint32_t height, bool hiDPI, uint32_t serial) {
     if (![NSThread isMainThread] || !APVirtualDisplayIsAvailable() || !serial ||
-        width < 640 || height < 480 || width > 3840 || height > 3840 ||
-        (uint64_t)width * height > 3840ull * 2160 || width % 2 || height % 2) return NULL;
+        width < 640 || height < 480 || width % 2 || height % 2) return NULL;
     @try {
         APDisplayDescriptor *descriptor = [[NSClassFromString(@"CGVirtualDisplayDescriptor") alloc] init];
         descriptor.queue = dispatch_get_main_queue();
@@ -108,6 +107,30 @@ APVirtualDisplayRef APVirtualDisplayCreate(uint32_t width, uint32_t height, bool
         if (![display applySettings:settings] || !display.displayID) return NULL;
         return (__bridge_retained const void *)display;
     } @catch (NSException *exception) { return NULL; }
+}
+
+APVirtualDisplayRef APVirtualDisplayCreate(uint32_t width, uint32_t height, bool hiDPI, uint32_t serial) {
+    if (width > 3840 || height > 3840 || (uint64_t)width * height > 3840ull * 2160) return NULL;
+    return APCreateVirtualDisplay(width, height, hiDPI, serial);
+}
+
+APVirtualDisplayRef APVirtualDisplayCreatePhysicalReplacement(CGDirectDisplayID physical, uint32_t width,
+                                                              uint32_t height, bool hiDPI, uint32_t serial) {
+    bool isPhysical = false;
+    if (![NSThread isMainThread] || !CGDisplayIsOnline(physical) ||
+        !APDisplayIsPhysical(physical, &isPhysical) || !isPhysical) return NULL;
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(physical);
+    if (!mode) return NULL;
+    double rotation = CGDisplayRotation(physical);
+    bool rotated = rotation == 90 || rotation == 270;
+    size_t backingWidth = rotated ? CGDisplayModeGetPixelHeight(mode) : CGDisplayModeGetPixelWidth(mode);
+    size_t backingHeight = rotated ? CGDisplayModeGetPixelWidth(mode) : CGDisplayModeGetPixelHeight(mode);
+    CFRelease(mode);
+    unsigned int scale = hiDPI ? 2 : 1;
+    CGRect bounds = CGDisplayBounds(physical);
+    if (backingWidth != width || backingHeight != height ||
+        bounds.size.width * scale != width || bounds.size.height * scale != height) return NULL;
+    return APCreateVirtualDisplay(width, height, hiDPI, serial);
 }
 
 uint32_t APVirtualDisplayGetID(APVirtualDisplayRef value) {

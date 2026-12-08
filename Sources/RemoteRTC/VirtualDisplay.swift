@@ -20,12 +20,25 @@ public final class VirtualDisplay {
     public static var isAvailable: Bool { APVirtualDisplayIsAvailable() }
     public var currentSystemID: UInt32 { handle.map(APVirtualDisplayGetID) ?? 0 }
 
-    public init(configuration: VirtualDisplayConfiguration) throws {
-        try configuration.validate()
+    public convenience init(configuration: VirtualDisplayConfiguration) throws {
+        try self.init(configuration: configuration, physicalSource: nil)
+    }
+
+    init(configuration: VirtualDisplayConfiguration, physicalSource: CGDirectDisplayID?) throws {
+        let needsPhysicalMode = physicalSource != nil && (try? configuration.validate()) == nil
+        if !needsPhysicalMode { try configuration.validate() }
         guard Self.isAvailable else { throw RemoteError.message("This system does not support Vela virtual displays.") }
         let serial = UInt32.random(in: 1...UInt32.max)
-        guard let handle = APVirtualDisplayCreate(UInt32(configuration.width), UInt32(configuration.height),
-                                                  configuration.hiDPI, serial) else {
+        guard let width = UInt32(exactly: configuration.width), let height = UInt32(exactly: configuration.height) else {
+            throw RemoteError.message("The system did not provide the requested virtual display mode.")
+        }
+        let created: APVirtualDisplayRef?
+        if needsPhysicalMode, let physicalSource {
+            created = APVirtualDisplayCreatePhysicalReplacement(physicalSource, width, height, configuration.hiDPI, serial)
+        } else {
+            created = APVirtualDisplayCreate(width, height, configuration.hiDPI, serial)
+        }
+        guard let handle = created else {
             throw RemoteError.message("The system could not create a virtual display. Existing displays remain connected.")
         }
         self.handle = handle; self.createdID = APVirtualDisplayGetID(handle); self.serialNumber = serial; self.configuration = configuration

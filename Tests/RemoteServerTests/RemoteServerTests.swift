@@ -1,4 +1,5 @@
 import XCTest
+import ApplicationServices
 import Foundation
 import Darwin
 import Security
@@ -97,16 +98,112 @@ final class RemoteServerTests: XCTestCase {
         XCTAssertTrue(PhysicalDisplayWatchdog.isRestoreInput(mouse, isActive: true))
     }
 
-    func testCompanionReplacementModesRespectVirtualDisplayLimits() throws {
+    func testCompanionReplacementModesPreservePhysicalBackingWithoutExpandingRemoteLimits() throws {
         let retina = PhysicalDisplaySnapshot.replacementMode(width: 1920, height: 1080, pixelWidth: 3840, pixelHeight: 2160)
         XCTAssertEqual(retina, .init(width: 3840, height: 2160, hiDPI: true))
         let fiveK = PhysicalDisplaySnapshot.replacementMode(width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880)
-        XCTAssertEqual(fiveK, .init(width: 2560, height: 1440, hiDPI: false))
+        XCTAssertEqual(fiveK, .init(width: 5120, height: 2880, hiDPI: true))
         let portrait = PhysicalDisplaySnapshot.replacementMode(width: 960, height: 1600, pixelWidth: 1920, pixelHeight: 3200)
         XCTAssertEqual(portrait, .init(width: 1920, height: 3200, hiDPI: true))
         let ultraWide = PhysicalDisplaySnapshot.replacementMode(width: 5120, height: 1440, pixelWidth: 5120, pixelHeight: 1440)
-        XCTAssertEqual(ultraWide, .init(width: 3840, height: 1080, hiDPI: false))
-        for mode in [retina, fiveK, portrait, ultraWide] { try mode.validate() }
+        XCTAssertEqual(ultraWide, .init(width: 5120, height: 1440, hiDPI: false))
+        let odd = PhysicalDisplaySnapshot.replacementMode(width: 1440, height: 901, pixelWidth: 1440, pixelHeight: 901)
+        XCTAssertEqual(odd, .init(width: 2880, height: 1802, hiDPI: true))
+        let largeOdd = PhysicalDisplaySnapshot.replacementMode(width: 2056, height: 1329, pixelWidth: 4112, pixelHeight: 2658)
+        XCTAssertEqual(largeOdd, .init(width: 4112, height: 2658, hiDPI: true))
+        XCTAssertEqual(largeOdd.logicalHeight, 1329)
+        for mode in [retina, portrait, odd] { try mode.validate() }
+        for exactPhysical in [fiveK, ultraWide, largeOdd] { XCTAssertThrowsError(try exactPhysical.validate()) }
+    }
+
+    func testCompanionWindowPositionsFollowTheirOriginalDisplay() {
+        let left = CGRect(x: -2560, y: -120, width: 2560, height: 1440)
+        let main = CGRect(x: 0, y: 0, width: 2056, height: 1329)
+        let window = CGRect(x: -740, y: 300, width: 900, height: 670)
+        XCTAssertEqual(CompanionWindowLayout.screen(for: window, in: [4: left, 3: main]), 4)
+        XCTAssertEqual(CompanionWindowLayout.translatedFrame(window, from: left, to: left), window)
+        let replacement = CGRect(x: 2056, y: 100, width: 2560, height: 1440)
+        XCTAssertEqual(CompanionWindowLayout.translatedFrame(window, from: left, to: replacement),
+                       CGRect(x: 3876, y: 520, width: 900, height: 670))
+    }
+
+    func testCompanionInventoryRetainsEveryDesktopWindowOfOneOwner() throws {
+        let screens: [UInt32: CGRect] = [1: CGRect(x: 0, y: 0, width: 1000, height: 800),
+                                         2: CGRect(x: -1000, y: 0, width: 1000, height: 800),
+                                         3: CGRect(x: 0, y: -800, width: 1000, height: 800)]
+        let common = CGRect(x: 10, y: 30, width: 600, height: 400)
+        let owner: pid_t = getpid() + 1
+        // Every AX handle could be missing at countdown time. Half the rows
+        // share identical coordinates, including windows from inactive Spaces.
+        let input: [[String: Any]] = (1...25).map { n in
+            [kCGWindowNumber as String: UInt32(n), kCGWindowOwnerPID as String: owner,
+             kCGWindowBounds as String: common.dictionaryRepresentation,
+             kCGWindowLayer as String: 0, kCGWindowIsOnscreen as String: n == 1]
+        }
+        let (saved, visible) = CompanionWindowLayout.inventory(input, screens: screens, regular: [owner],
+                                                               presentations: [24: .fullscreen]) { n in
+            (n != 25, 1 + (n - 1) / 8)
+        }
+        XCTAssertEqual(visible, 1)
+        XCTAssertEqual(Set(saved.map(\.number)), Set(UInt32(1)...24))
+        XCTAssertEqual(saved.last?.presentation, .fullscreen)
+        for window in saved {
+            let display = 1 + (window.number - 1) / 8
+            XCTAssertEqual(window.displayID, display)
+            let original = try XCTUnwrap(screens[display])
+            XCTAssertEqual(window.frame, common.offsetBy(dx: original.minX, dy: original.minY))
+            let virtual = original.offsetBy(dx: 3000, dy: 120)
+            XCTAssertEqual(CompanionWindowLayout.translatedFrame(window.frame, from: original, to: virtual),
+                           common.offsetBy(dx: virtual.minX, dy: virtual.minY))
+        }
+    }
+
+    func testCompanionWindowMatchingUsesTheVisibleWindowNumberBeforeItsFrame() {
+        let leftWindow = CGRect(x: -1500, y: 100, width: 900, height: 640)
+        let mainWindow = CGRect(x: 100, y: 120, width: 900, height: 640)
+        let visible: [UInt32: CGRect] = [21: leftWindow, 22: mainWindow]
+        XCTAssertEqual(CompanionWindowLayout.matchingVisibleFrame(number: 21, frame: mainWindow, visibleFrames: visible),
+                       leftWindow)
+        XCTAssertNil(CompanionWindowLayout.matchingVisibleFrame(number: 23, frame: mainWindow, visibleFrames: visible))
+        XCTAssertEqual(CompanionWindowLayout.matchingVisibleFrame(number: nil, frame: mainWindow, visibleFrames: visible),
+                       mainWindow)
+        XCTAssertNil(CompanionWindowLayout.matchingVisibleFrame(number: nil, frame: mainWindow,
+                                                               visibleFrames: [22: mainWindow, 23: mainWindow]))
+    }
+
+    func testCompanionWindowRefreshUpdatesMovedWindowsAndKeepsEarlyWindows() async {
+        let left = CGRect(x: -1500, y: 0, width: 1500, height: 1000)
+        let main = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let screens: [UInt32: CGRect] = [3: main, 4: left]
+        let element = AXUIElementCreateApplication(getpid())
+        let first = CompanionWindowLayout(screens: screens, windows: [
+            .init(element: element, number: 21, displayID: 4, frame: left),
+            .init(element: element, number: 22, displayID: 3, frame: main),
+        ], visibleWindows: [
+            .init(number: 24, owner: getpid(), displayID: 4, frame: left),
+        ], visibleCount: 3, captureTimedOut: false, initialWindowCount: 3)
+        let latest = CompanionWindowLayout(screens: screens, windows: [
+            .init(element: element, number: 21, displayID: 3, frame: main),
+            .init(element: element, number: 23, displayID: 4, frame: left),
+        ], visibleWindows: [
+            .init(number: 21, owner: getpid(), displayID: 3, frame: main),
+            .init(number: 22, owner: getpid(), displayID: 4, frame: left),
+            .init(number: 25, owner: getpid(), displayID: 3, frame: main),
+        ], visibleCount: 4, captureTimedOut: false, initialWindowCount: 4)
+        let result = await first.refreshed(with: latest)
+        XCTAssertEqual(result.windows.map(\.number), [21, 23, 22])
+        XCTAssertEqual(result.windows.map(\.displayID), [3, 4, 4])
+        XCTAssertEqual(result.windows.map(\.frame), [main, left, left])
+        XCTAssertEqual(result.pendingVisibleWindows().map(\.number), [25, 24])
+    }
+
+    func testCompanionWindowFitsOnlyTheAxisThatShrank() {
+        let original = CGRect(x: -5120, y: 0, width: 5120, height: 1440)
+        let replacement = CGRect(x: -3840, y: 0, width: 3840, height: 1440)
+        let window = CGRect(x: -1000, y: 150, width: 1000, height: 1000)
+        XCTAssertEqual(CompanionWindowLayout.translatedFrame(window, from: original, to: replacement), window)
+        let larger = CGRect(x: -5120, y: 0, width: 5000, height: 1440)
+        XCTAssertEqual(CompanionWindowLayout.translatedFrame(larger, from: original, to: replacement), replacement)
     }
 
     func testPrivacyDisplayModesPreserveLogicalSizeWithinTheHiDPIBudget() throws {

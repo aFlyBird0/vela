@@ -9,6 +9,8 @@ typedef const void *APVirtualDisplayRef;
 bool APVirtualDisplayIsAvailable(void);
 APVirtualDisplayRef APVirtualDisplayCreate(uint32_t pixelWidth, uint32_t pixelHeight,
                                           bool hiDPI, uint32_t serialNumber);
+APVirtualDisplayRef APVirtualDisplayCreatePhysicalReplacement(CGDirectDisplayID physical, uint32_t pixelWidth,
+                                                              uint32_t pixelHeight, bool hiDPI, uint32_t serialNumber);
 uint32_t APVirtualDisplayGetID(APVirtualDisplayRef display);
 void APVirtualDisplayDestroy(APVirtualDisplayRef display);
 

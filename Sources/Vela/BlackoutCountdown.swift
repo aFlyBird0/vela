@@ -239,14 +239,20 @@ final class BlackoutCountdown {
         }
     }
 
-    func waitForCompletion() async throws {
+    func waitForCompletion(beforeCover: () -> Void) async throws {
+        var prepared = false
         while true {
             try Task.checkCancellation()
             if cancelled { throw CancellationError() }
             guard !monitoringFailed, let tap, CGEvent.tapIsEnabled(tap: tap) else {
                 throw RemoteError.message("Local input recovery monitoring could not start. Check Input Monitoring access.")
             }
-            if ProcessInfo.processInfo.systemUptime - began >= BlackoutCountdownFrame.duration {
+            let elapsed = ProcessInfo.processInfo.systemUptime - began
+            if !prepared, elapsed >= BlackoutCountdownFrame.duration - 0.75 {
+                prepared = true
+                beforeCover()
+            }
+            if elapsed >= BlackoutCountdownFrame.duration {
                 update()
                 for (_, panel) in windows {
                     panel.backgroundColor = .black

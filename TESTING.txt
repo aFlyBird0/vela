@@ -105,6 +105,9 @@ InfoPlist.strings. The controller also needs its localization resource bundle.
 Intrusive live tests are not routine validation:
 - scripts/verify-lid-live.sh changes real pmset state and requests administrator
   approval. Preserve the initial setting and verify watchdog recovery afterward.
+- --replacement-mode-probe temporarily creates one companion replacement per
+  physical screen and prints each active logical and backing mode. It keeps the
+  physical screens online. After it exits, verify the original modes and layout.
 - --physical-blackout-probe changes real physical/virtual displays. Its recovery
   watchdog must be ready before disabling physical displays. Add --companion-blackout
   to exercise the companion active-state recovery path with a 15-second restoration
@@ -124,6 +127,19 @@ Intrusive live tests are not routine validation:
   left of the built-in main display, verify there is no wallpaper frame between
   the end of the countdown and physical output disconnect, including when
   WindowServer shifts the external display to make room for a temporary display.
+  With Vela's Device Control and Data Access permissions granted, place two
+  windows from the same app and one from a different app across both physical
+  displays. Move one window to the other display during the countdown. Note
+  each window's position and size just before it ends. Disconnect the physical
+  displays and use an authenticated controller to inspect both replacement
+  displays. Verify each visible standard window is on its corresponding
+  replacement display with its saved frame when the desktop size matches.
+  Repeat with multiple windows from the same app on inactive desktops and
+  one standalone fullscreen window on the external display. Verify each
+  window number's source, target, actual display, position and size matches
+  in companion-window-layout against an independent WindowServer readback.
+  For a fullscreen move also verify re-entry on the destination. Split View
+  should stay intact. Check the explicit reason for each unmatched window.
   Verify local input cannot trigger restoration while preparing displays. After
   physical displays disconnect, the active state must allow local input to restore
   them immediately.
