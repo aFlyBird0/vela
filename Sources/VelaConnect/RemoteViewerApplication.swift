@@ -360,6 +360,7 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
         if peer.videoCodec != "H265" { attemptedHEVC = false }
         message.stringValue = L("Establishing a live video connection…")
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in await self?.poll() } }
+        timer?.tolerance = 0.1
         await poll()
     }
     private func poll() async {
@@ -368,11 +369,18 @@ final class RemoteViewerApplication: NSObject, NSApplicationDelegate, NSWindowDe
         let generation = connectionGeneration
         do {
             let pending = peer.localCandidates
-            for candidate in pending.dropFirst(localCandidateCount) {
-                let dictionary = try JSONSerialization.jsonObject(with: JSONEncoder().encode(candidate))
-                _ = try await object("candidate", body: ["mediaID": mediaID, "candidate": dictionary])
+            let unsent = Array(pending.dropFirst(localCandidateCount))
+            if !unsent.isEmpty {
+                let encoder = JSONEncoder()
+                let payloads = try unsent.map { candidate -> [String: Any] in
+                    let dictionary = try JSONSerialization.jsonObject(with: encoder.encode(candidate))
+                    return ["mediaID": mediaID, "candidate": dictionary]
+                }
+                for payload in payloads {
+                    _ = try await object("candidate", body: payload)
+                }
+                localCandidateCount = pending.count
             }
-            localCandidateCount = pending.count
             let value = try await object("poll")
             guard generation == connectionGeneration, self.token == token else { return }
             guard value["mediaID"] as? String == mediaID else { throw RemoteError.message(value["message"] as? String ?? L("The session has ended.")) }
@@ -836,6 +844,28 @@ private final class RemoteDesktopSurface: NSView, RTCVideoViewDelegate {
         if event.modifierFlags.contains(.command) { result.append("meta") }
         return result
     }
+    private static let macKeyCodeToWebCode: [UInt16: String] = {
+        var table: [UInt16: String] = [:]
+        for (webCode, macCode) in KeyMap.macKeyCode where table[macCode] == nil {
+            table[macCode] = webCode
+        }
+        return table
+    }()
+    private var lastMoveSentUptime: TimeInterval = 0
+    private var pendingMove: RemoteInput?
+    private var pendingMoveScheduled = false
+
+    private func flushPendingMove() {
+        pendingMoveScheduled = false
+        guard inputAllowed, window?.isKeyWindow == true, let move = pendingMove else {
+            pendingMove = nil
+            return
+        }
+        pendingMove = nil
+        lastMoveSentUptime = ProcessInfo.processInfo.systemUptime
+        onInput?(move)
+    }
+
     private func pointer(_ event: NSEvent, action: String) {
         guard inputAllowed, renderer.frame.width > 0, renderer.frame.height > 0 else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -847,6 +877,25 @@ private final class RemoteDesktopSurface: NSView, RTCVideoViewDelegate {
         input.y = min(1, max(0, (point.y - renderer.frame.minY) / renderer.frame.height))
         input.button = event.buttonNumber == 1 ? 2 : event.buttonNumber == 2 ? 1 : 0
         sequence += 1; input.sequence = sequence; input.modifiers = flags(event)
+        if action == "move" {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastMoveSentUptime >= 0.008 {
+                pendingMove = nil
+                lastMoveSentUptime = now
+                onInput?(input)
+            } else {
+                pendingMove = input
+                if !pendingMoveScheduled {
+                    pendingMoveScheduled = true
+                    let delay = max(0.001, 0.008 - (now - lastMoveSentUptime))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        self?.flushPendingMove()
+                    }
+                }
+            }
+            return
+        }
+        pendingMove = nil
         onInput?(input)
     }
     override func mouseDown(with event: NSEvent) { pointer(event, action: "down") }
@@ -877,7 +926,7 @@ private final class RemoteDesktopSurface: NSView, RTCVideoViewDelegate {
         input.displayID = displayID; input.modifiers = flags(event); onInput?(input)
     }
     private func key(_ event: NSEvent, down: Bool) {
-        guard inputAllowed, let code = KeyMap.macKeyCode.first(where: { $0.value == event.keyCode })?.key else { return }
+        guard inputAllowed, let code = Self.macKeyCodeToWebCode[event.keyCode] else { return }
         var input = RemoteInput(type: "key")
         input.action = down ? "down" : "up"; input.code = code; input.modifiers = flags(event)
         onInput?(input)
@@ -900,7 +949,7 @@ private final class RemoteDesktopSurface: NSView, RTCVideoViewDelegate {
         keyDown(with: event); return true
     }
     override func resignFirstResponder() -> Bool { releaseAll(); return super.resignFirstResponder() }
-    func releaseAll() { onRelease?(); modifiers = [] }
+    func releaseAll() { pendingMove = nil; onRelease?(); modifiers = [] }
 }
 
 @MainActor

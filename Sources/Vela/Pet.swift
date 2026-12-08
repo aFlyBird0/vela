@@ -606,6 +606,7 @@ final class HoverPetContainer: NSView {
     private var tracking: NSTrackingArea?
     private var dismissal: Timer?
     private var hoverMonitor: Timer?
+    private var monitoringEnabled = false
     private var outsideAt: TimeInterval?
     private var suppressedAt: NSPoint?
     private(set) var controlsVisible = false
@@ -620,11 +621,13 @@ final class HoverPetContainer: NSView {
         guard controlsVisible != visible else { return }
         controlsVisible = visible
         updateTrackingAreas()
+        if visible && monitoringEnabled { ensureHoverMonitor() }
+        else { hoverMonitor?.invalidate(); hoverMonitor = nil; outsideAt = nil }
     }
 
-    func startMonitoring() {
-        stopMonitoring()
-        hoverMonitor = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+    private func ensureHoverMonitor() {
+        guard hoverMonitor == nil else { return }
+        let monitor = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let window = self.window else { return }
                 let point = self.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
@@ -632,10 +635,20 @@ final class HoverPetContainer: NSView {
                     visible: window.isVisible && window.occlusionState.contains(.visible))
             }
         }
-        RunLoop.main.add(hoverMonitor!, forMode: .common)
+        monitor.tolerance = 0.03
+        hoverMonitor = monitor
+        RunLoop.main.add(monitor, forMode: .common)
     }
 
-    func stopMonitoring() { hoverMonitor?.invalidate(); hoverMonitor = nil; outsideAt = nil }
+    func startMonitoring() {
+        monitoringEnabled = true
+        if controlsVisible { ensureHoverMonitor() }
+    }
+
+    func stopMonitoring() {
+        monitoringEnabled = false
+        hoverMonitor?.invalidate(); hoverMonitor = nil; outsideAt = nil
+    }
 
     func dismissForContextChange() {
         setControlsVisible(false)
@@ -723,6 +736,7 @@ final class PetController {
     private var blackoutActive = false
     private var blackoutStarting = false
     private(set) var automaticShape: Bool
+    private static let visibilityPreferenceKey = "petVisible"
     private static let controlIconSize = NSSize(width: 24, height: 24)
     private static let controlsWidth: CGFloat = 182
     private static func approvedIcon(_ name: String, template: Bool = false) -> NSImage {
@@ -1093,6 +1107,7 @@ final class PetController {
     }
 
     func resetPreferences() {
+        defaults.removeObject(forKey: Self.visibilityPreferenceKey)
         automaticShape = false
         defaults.removeObject(forKey: "petShapeAuto")
         updateAutoShape()
@@ -1247,6 +1262,18 @@ final class PetController {
         view.needsDisplay = true
     }
 
+    func showIfPreferred() {
+        if defaults.object(forKey: Self.visibilityPreferenceKey) as? Bool ?? true {
+            show()
+        }
+    }
+
+    func setVisibilityPreference(_ visible: Bool) {
+        defaults.set(visible, forKey: Self.visibilityPreferenceKey)
+        if visible { show() }
+        else { hide() }
+    }
+
     func show() {
         running = true
         sleeping = false
@@ -1280,7 +1307,7 @@ final class PetController {
         guard running, !sleeping, !view.reduceMotion, !dutyAnimationPaused,
               thermalLevel != .critical else { return }
         let framesPerSecond: Double = thermalLevel >= .serious ? 12 : 24
-        timer = Timer(timeInterval: 1 / framesPerSecond, repeats: true) { [weak self] _ in
+        let next = Timer(timeInterval: 1 / framesPerSecond, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.panel.isVisible,
                       self.panel.occlusionState.contains(.visible) else { return }
@@ -1288,20 +1315,24 @@ final class PetController {
                 self.view.needsDisplay = true
             }
         }
-        RunLoop.main.add(timer!, forMode: .common)
+        next.tolerance = 1 / (framesPerSecond * 4)
+        timer = next
+        RunLoop.main.add(next, forMode: .common)
     }
 
     private func updateAutoShape() {
         shapeTimer?.invalidate()
         shapeTimer = nil
         guard running, !sleeping, automaticShape else { return }
-        shapeTimer = Timer(timeInterval: Double.random(in: 60...300), repeats: false) { [weak self] _ in
+        let next = Timer(timeInterval: Double.random(in: 60...300), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.advanceAutoShape()
                 self?.updateAutoShape()
             }
         }
-        RunLoop.main.add(shapeTimer!, forMode: .common)
+        next.tolerance = 5
+        shapeTimer = next
+        RunLoop.main.add(next, forMode: .common)
     }
 
     static func clamped(_ frame: NSRect, to area: NSRect) -> NSRect {

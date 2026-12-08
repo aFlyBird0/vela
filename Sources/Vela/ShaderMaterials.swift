@@ -11,7 +11,18 @@ final class ShaderMaterials {
     let renderPipeline: (any MTLRenderPipelineState)?
     var renderingDevice: (any MTLDevice)? { device }
     var renderingQueue: (any MTLCommandQueue)? { queue }
-    private(set) var starRenderer: StarRingRenderer?
+    private var _starRenderer: StarRingRenderer?
+    private var starRendererAttempted = false
+    var starRenderer: StarRingRenderer? {
+        if !starRendererAttempted {
+            starRendererAttempted = true
+            if let device {
+                do { _starRenderer = try StarRingRenderer(device: device) }
+                catch { failure = error.localizedDescription }
+            }
+        }
+        return _starRenderer
+    }
     private let texture: (any MTLTexture)?
     private(set) var volumeNoise: (any MTLTexture)?
     private var cache: [PetPalette: (Double, Float, CGImage)] = [:]
@@ -37,7 +48,6 @@ final class ShaderMaterials {
             guard let gpu, let url = Bundle.module.url(forResource: "Materials", withExtension: "metal", subdirectory: "Assets") else {
                 throw NSError(domain: "Vela.Materials", code: 1)
             }
-            starRenderer = try StarRingRenderer(device: gpu)
             guard let queue else { throw NSError(domain:"Vela.Materials",code:3) }
             volumeNoise = try MaterialVolume.make(device:gpu,queue:queue)
             let library = try gpu.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)

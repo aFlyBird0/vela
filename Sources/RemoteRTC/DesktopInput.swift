@@ -23,20 +23,23 @@ public final class DesktopInput {
     private var lastClickLocation = CGPoint.zero
     private var lastClickButton = -1
     private var clickCount: Int64 = 0
+    private let decoder = JSONDecoder()
     public init() {}
     public var diagnostics: [String: Int] { ["keysDown": keys.count, "buttonsDown": buttons.count] }
 
     public func receive(_ data: Data, pointerChannel: Bool) {
         guard enabled, CGPreflightPostEventAccess(), data.count <= 16384,
-              let input = try? JSONDecoder().decode(RemoteInput.self, from: data), input.validate() else { return }
+              let input = try? decoder.decode(RemoteInput.self, from: data), input.validate() else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if now - second >= 1 { second = now; events = 0; textBudget = 0 }
         events += 1
         guard events <= 1500 else { releaseAll(); return }
         if pointerChannel && !(input.type == "pointer" && input.action == "move") { return }
+        var displayBounds = CGRect.zero
         if input.type == "pointer" || input.type == "scroll" {
-            guard input.displayID == displayID, let displayID, CGDisplayIsActive(displayID) == 1,
-                  CGDisplayBounds(displayID).width > 1, CGDisplayBounds(displayID).height > 1 else { return }
+            guard input.displayID == displayID, let displayID, CGDisplayIsActive(displayID) == 1 else { return }
+            displayBounds = CGDisplayBounds(displayID)
+            guard displayBounds.width > 1, displayBounds.height > 1 else { return }
         }
         let flags = flags(input.modifiers ?? [])
         switch input.type {
@@ -45,7 +48,7 @@ public final class DesktopInput {
                 if input.action == "move" && sequence <= lastSequence { return }
                 lastSequence = max(lastSequence, sequence)
             }
-            let bounds = CGDisplayBounds(displayID!)
+            let bounds = displayBounds
             location = CGPoint(x: bounds.minX + min(bounds.width - 1, input.x! * bounds.width),
                                y: bounds.minY + min(bounds.height - 1, input.y! * bounds.height))
             let button = input.button ?? 0

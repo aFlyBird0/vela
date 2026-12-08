@@ -40,11 +40,11 @@ public enum Localization {
         let slots: [Int]
     }
 
+    private static let placeholderRegex = try! NSRegularExpression(pattern: #"\{(\d+)\}"#)
     private static let reverse = Dictionary(chinese.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
     private static let patterns: [Pattern] = chinese.flatMap { english, translation -> [Pattern] in
         [english, translation].compactMap { source in
-            let markers = try! NSRegularExpression(pattern: #"\{(\d+)\}"#)
-            let matches = markers.matches(in: source, range: NSRange(source.startIndex..., in: source))
+            let matches = placeholderRegex.matches(in: source, range: NSRange(source.startIndex..., in: source))
             guard !matches.isEmpty else { return nil }
             var pattern = "^", cursor = source.startIndex, slots: [Int] = []
             for match in matches {
@@ -81,9 +81,8 @@ public enum Localization {
 
     private static func format(_ template: String, arguments: [String]) -> String {
         // A single pass keeps user-supplied braces from being interpreted as other arguments.
-        let markers = try! NSRegularExpression(pattern: #"\{(\d+)\}"#)
         var result = "", cursor = template.startIndex
-        for match in markers.matches(in: template, range: NSRange(template.startIndex..., in: template)) {
+        for match in placeholderRegex.matches(in: template, range: NSRange(template.startIndex..., in: template)) {
             guard let range = Range(match.range, in: template), let slotRange = Range(match.range(at: 1), in: template),
                   let index = Int(template[slotRange]) else { continue }
             result += template[cursor..<range.lowerBound]

@@ -183,12 +183,17 @@ public final class RemoteHostService {
                companionDisplayRecovery == nil, !operationInFlight, !suspended {
                 onCompanionAuthenticationRequested?()
             }
-            let next = try files.load()
+            let next = try loadConfigurationCached()
             if next.enabled && next.authenticationMode == .macOSAccount {
                 let authenticator = self.authenticator
                 try await Task.detached { try authenticator.validate(next) }.value
             }
-            let localAddresses = addressProvider?() ?? LocalNetwork.addresses(allInterfaces: next.listenOnAllInterfaces)
+            let localAddresses: [String]
+            if next.enabled || !loaded || configuration.enabled || addressProvider != nil {
+                localAddresses = addressProvider?() ?? LocalNetwork.addresses(allInterfaces: next.listenOnAllInterfaces)
+            } else {
+                localAddresses = observedAddresses ?? []
+            }
             if observedAddresses != localAddresses {
                 observedAddresses = localAddresses
                 record("network-observed", ["addresses": localAddresses.joined(separator: ","),
@@ -222,13 +227,14 @@ public final class RemoteHostService {
             status.inputPermission = CGPreflightPostEventAccess()
             await refreshDesktopSession()
             if privateOwner != nil && !blackout.isIsolated { releaseConsoleActivity() }
+            let safety = safetyReason()
             if privateRestorePending || privateReconnectDeadline.map({ now >= $0 }) == true {
                 await disconnect()
             } else if peer != nil || privateOwner != nil {
-                if !status.screenPermission || suspended || safetyReason() != nil ||
+                if !status.screenPermission || suspended || safety != nil ||
                     (privateOwner != nil && (!status.inputPermission || !PhysicalDisplayBlackout.canObserveLocalInput)) {
                     await disconnect()
-                    status.message = safetyReason() ?? "The desktop is unavailable or Screen Recording access was revoked. Connection ended."
+                    status.message = safety ?? "The desktop is unavailable or Screen Recording access was revoked. Connection ended."
                 } else if peer != nil, now - lastHeartbeat > 35 {
                     if privateOwner != nil { await retainPrivateDisplayForReconnect() }
                     else { await disconnect() }
@@ -250,7 +256,7 @@ public final class RemoteHostService {
             await preparePrivacyDisplay()
             if let lastDisconnected, now - lastDisconnected >= 20 { releasePower(); self.lastDisconnected = nil }
             if peer == nil, consoleActivityAssertion != nil, now - lastConsoleActivity >= 10 { releaseConsoleActivity() }
-            if safetyReason() != nil { releasePower() }
+            if safety != nil { releasePower() }
             sessions.expire(now: now)
             var activeSessions = sessions
             let expirationTime = now
@@ -579,9 +585,46 @@ public final class RemoteHostService {
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
     }
+    private struct ConfigStamp: Equatable {
+        let inode: UInt64
+        let size: Int64
+        let mtimeSec: Int
+        let mtimeNsec: Int
+    }
+    private var cachedConfigStamp: ConfigStamp?
+    private var cachedConfig: RemoteConfiguration?
+
+    private func loadConfigurationCached() throws -> RemoteConfiguration {
+        var st = stat()
+        if stat(files.configurationURL.path, &st) == 0 {
+            let stamp = ConfigStamp(inode: st.st_ino, size: st.st_size,
+                                    mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec)
+            if stamp == cachedConfigStamp, let cachedConfig { return cachedConfig }
+            let loadedConfig = try files.load()
+            cachedConfigStamp = stamp
+            cachedConfig = loadedConfig
+            return loadedConfig
+        }
+        cachedConfigStamp = nil
+        cachedConfig = nil
+        return try files.load()
+    }
+
+    private var lastWrittenStatusSnapshot: Data?
+    private var lastStatusWriteUptime: TimeInterval = 0
     public func publish() {
-        status.updated = Date(); status.pid = getpid()
-        try? files.writeStatus(status)
+        let nowDate = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
+        status.pid = getpid()
+        var comparable = status
+        comparable.updated = Date(timeIntervalSince1970: 0)
+        let snapshot = try? JSONEncoder().encode(comparable)
+        status.updated = nowDate
+        if snapshot == nil || snapshot != lastWrittenStatusSnapshot || uptime - lastStatusWriteUptime >= 4 {
+            lastWrittenStatusSnapshot = snapshot
+            lastStatusWriteUptime = uptime
+            try? files.writeStatus(status)
+        }
         onStatus?(status)
     }
     private func safetyReason() -> String? {
@@ -1774,7 +1817,9 @@ public final class RemoteHostService {
         }
     }
 
+    private static var cachedWebAssets: [String: RemoteResponse] = [:]
     private func webAsset(_ path: String) -> RemoteResponse? {
+        if let cached = Self.cachedWebAssets[path] { return cached }
         let name: String
         let mime: String
         switch path {
@@ -1791,6 +1836,8 @@ public final class RemoteHostService {
         }
         guard let directory = Bundle.module.url(forResource: "Web", withExtension: nil),
               let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { return nil }
-        return .init(body: data, contentType: mime)
+        let response = RemoteResponse(body: data, contentType: mime)
+        Self.cachedWebAssets[path] = response
+        return response
     }
 }

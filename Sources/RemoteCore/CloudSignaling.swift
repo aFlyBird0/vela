@@ -63,6 +63,77 @@ private final class CloudTrust: NSObject, URLSessionTaskDelegate {
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+private final class BoundedCloudResponseDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private static let maxBytes = 2_000_000
+    private let requestURL: URL?
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var data = Data()
+    private var failure: Error?
+
+    init(requestURL: URL?, continuation: CheckedContinuation<Data, Error>) {
+        self.requestURL = requestURL
+        self.continuation = continuation
+    }
+
+    private func finish(_ result: Result<Data, Error>) {
+        let next: CheckedContinuation<Data, Error>? = lock.withLock {
+            let current = continuation
+            continuation = nil
+            return current
+        }
+        next?.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if let http = response as? HTTPURLResponse, http.statusCode == 503, requestURL?.lastPathComponent == "status" {
+            lock.withLock { failure = RemoteError.message("Cloud host is offline.") }
+            completionHandler(.cancel)
+            return
+        }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            lock.withLock { failure = RemoteError.message("Cloud service unavailable or access denied.") }
+            completionHandler(.cancel)
+            return
+        }
+        if response.expectedContentLength >= Int64(Self.maxBytes) {
+            lock.withLock { failure = RemoteError.message("Cloud message too large.") }
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        let exceeded: Bool = lock.withLock {
+            guard failure == nil else { return true }
+            if data.count + chunk.count >= Self.maxBytes {
+                failure = RemoteError.message("Cloud message too large.")
+                data.removeAll(keepingCapacity: false)
+                return true
+            }
+            data.append(chunk)
+            return false
+        }
+        if exceeded { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let outcome: Result<Data, Error> = lock.withLock {
+            if let failure { return .failure(failure) }
+            if let error { return .failure(error) }
+            return .success(data)
+        }
+        finish(outcome)
+    }
+}
+
 public enum CloudHTTP {
     public static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -71,19 +142,26 @@ public enum CloudHTTP {
         return URLSession(configuration: configuration, delegate: CloudTrust(), delegateQueue: nil)
     }()
     public static func data(_ request: URLRequest) async throws -> Data {
-        let (bytes, response) = try await session.bytes(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode == 503, request.url?.lastPathComponent == "status" {
-            throw RemoteError.message("Cloud host is offline.")
+        final class TaskBox: @unchecked Sendable {
+            let lock = NSLock()
+            var task: URLSessionDataTask?
         }
-        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-            throw RemoteError.message("Cloud service unavailable or access denied.")
+        let box = TaskBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let delegate = BoundedCloudResponseDelegate(requestURL: request.url, continuation: continuation)
+                let task = session.dataTask(with: request)
+                task.delegate = delegate
+                box.lock.withLock { box.task = task }
+                if Task.isCancelled {
+                    task.cancel()
+                } else {
+                    task.resume()
+                }
+            }
+        } onCancel: {
+            box.lock.withLock { box.task }?.cancel()
         }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 2000000 else { throw RemoteError.message("Cloud message too large.") }
-            data.append(byte)
-        }
-        return data
     }
 }
 

@@ -52,6 +52,7 @@ public final class RemotePeer: NSObject {
     private var channels: [String: RTCDataChannel] = [:]
     private var sender: RTCRtpSender?
     private var lastMaximumBitrate: Int?
+    private let inputEncoder = JSONEncoder()
 
     public convenience init(sendingVideo: Bool, allowHEVC: Bool = false, iceServers: [CloudICE] = [], relayOnly: Bool = false) throws {
         try self.init(sendingVideo: sendingVideo, allowHEVC: allowHEVC, encoderFactory: nil, iceServers: iceServers, relayOnly: relayOnly)
@@ -221,7 +222,7 @@ public final class RemotePeer: NSObject {
         return channel.sendData(RTCDataBuffer(data: data, isBinary: false))
     }
     public func sendInput(_ input: RemoteInput) {
-        guard input.validate(), let data = try? JSONEncoder().encode(input) else { return }
+        guard input.validate(), let data = try? inputEncoder.encode(input) else { return }
         _ = send(data, pointer: input.type == "pointer" && input.action == "move")
     }
     public func close() {

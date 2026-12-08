@@ -27,13 +27,19 @@ const losslessReceiver=new DesktopLosslessReceiver({
     losslessContext.drawImage(image,x,y);losslessCanvas.hidden=false;
   }
 });
+let lastLosslessStatusKey=null,cachedH264Profiles=null;
 function observeVideoFrame(epoch){
   if(epoch!==connectionEpoch||!$('video').requestVideoFrameCallback)return;
   frameCallback=$('video').requestVideoFrameCallback((_,metadata)=>{
     if(epoch!==connectionEpoch)return;
     frameSyncSupported=Number.isInteger(metadata.rtpTimestamp);
-    $('lossless-text').disabled=!(frameSyncSupported&&encodedMetadataSupported);
-    $('lossless-status').textContent=frameSyncSupported&&encodedMetadataSupported?t("Frame synchronization available"):t("Lossless enhancement unavailable in this browser");
+    const available=frameSyncSupported&&encodedMetadataSupported;
+    const statusKey=`${available}:${VelaI18n.language}`;
+    if(statusKey!==lastLosslessStatusKey){
+      lastLosslessStatusKey=statusKey;
+      $('lossless-text').disabled=!available;
+      $('lossless-status').textContent=available?t("Frame synchronization available"):t("Lossless enhancement unavailable in this browser");
+    }
     if(frameSyncSupported)losslessReceiver.present(metadata.rtpTimestamp,metadata.width,metadata.height);else losslessReceiver.reset();
     observeVideoFrame(epoch);
   });
@@ -301,7 +307,7 @@ function closePeer(){
   release();connected=false;inputAllowed=false;clearInterval(polling);polling=null;clearInterval(statsTimer);statsTimer=null;
   if(peer){peer.onconnectionstatechange=null;peer.onicecandidate=null;peer.close();}
   peer=null;control=null;pointer=null;mediaID=null;candidates=[];candidateOffset=0;previousStats=null;captureInfo={};streamInfo=null;streamDiagnostics={};videoCodec='H264';
-  sessionInfo=null;losslessReceiver.reset();frameSyncSupported=false;losslessChannel=null;identityWorker?.terminate();identityWorker=null;encodedMetadataSupported=false;
+  sessionInfo=null;losslessReceiver.reset();frameSyncSupported=false;lastLosslessStatusKey=null;losslessChannel=null;identityWorker?.terminate();identityWorker=null;encodedMetadataSupported=false;
   if(frameCallback!==null&&$('video').cancelVideoFrameCallback)$('video').cancelVideoFrameCallback(frameCallback);frameCallback=null;
   $('video').srcObject=null;$('screen-overlay').hidden=false;updateControlState();
 }
@@ -405,15 +411,20 @@ async function toggleFullscreen(){
 function updateFullscreen(){const full=!!document.fullscreenElement||$('desktop').classList.contains('pseudo-fullscreen');$('fullscreen').querySelector('span').textContent=full?t("Exit full screen"):t("Full screen");$('fullscreen').title=full?t("Exit full screen"):t("Enter full screen");layoutVideo();}
 $('fullscreen').addEventListener('click',toggleFullscreen);document.addEventListener('fullscreenchange',()=>{release();updateFullscreen();});
 async function flushCandidates(epoch){
-  if(!mediaID||epoch!==connectionEpoch)return;const pending=candidates;candidates=[];
-  for(const candidate of pending){if(epoch!==connectionEpoch)return;await api('candidate',{mediaID,candidate});}
+  if(!mediaID||epoch!==connectionEpoch||!candidates.length)return;
+  const pending=candidates;candidates=[];
+  await Promise.all(pending.map(candidate=>epoch===connectionEpoch?api('candidate',{mediaID,candidate}):Promise.resolve()));
 }
 async function desktopOffer(current){
-  const offer=await current.createOffer(),profiles=[];
-  for(const prefix of ['42e0','6400','640c']){
-    if(!offer.sdp.includes(`profile-level-id=${prefix}`))continue;
-    try{const result=await navigator.mediaCapabilities?.decodingInfo({type:'webrtc',video:{contentType:`video/H264;profile-level-id=${prefix}34;packetization-mode=1`,width:3840,height:2160,bitrate:48000000,framerate:30}});if(result?.supported)profiles.push(prefix);}catch{}
+  const offer=await current.createOffer();
+  const candidates=['42e0','6400','640c'].filter(prefix=>offer.sdp.includes(`profile-level-id=${prefix}`));
+  if(!cachedH264Profiles){
+    const checks=await Promise.all(candidates.map(async prefix=>{
+      try{const result=await navigator.mediaCapabilities?.decodingInfo({type:'webrtc',video:{contentType:`video/H264;profile-level-id=${prefix}34;packetization-mode=1`,width:3840,height:2160,bitrate:48000000,framerate:30}});return result?.supported?prefix:null;}catch{return null;}
+    }));
+    cachedH264Profiles=checks.filter(Boolean);
   }
+  const profiles=cachedH264Profiles.filter(prefix=>candidates.includes(prefix));
   const upgraded={type:'offer',sdp:Core.upgradeH264SDP(offer.sdp,profiles)};
   try{await current.setLocalDescription(upgraded);}catch{await current.setLocalDescription(offer);}
 }

@@ -100,6 +100,27 @@ func verifySettingsControls() {
     pet.setBlackout(active: false)
     precondition(pet.blackoutButton.isEnabled)
     print("PASS: companion blackout action, help, layout, and busy/active states")
+
+    pet.showIfPreferred()
+    precondition(pet.panel.isVisible)
+    pet.setVisibilityPreference(false)
+    precondition(!pet.panel.isVisible)
+    let reopened = try! PetController(defaults: UserDefaults(suiteName: suite)!)
+    defer { reopened.hide() }
+    reopened.showIfPreferred()
+    precondition(!reopened.panel.isVisible)
+    reopened.setVisibilityPreference(true)
+    precondition(reopened.panel.isVisible)
+    reopened.hide() // Application termination hides the panel without changing the preference.
+    pet.showIfPreferred()
+    precondition(pet.panel.isVisible)
+    pet.setVisibilityPreference(false)
+    pet.resetPreferences()
+    reopened.showIfPreferred()
+    precondition(reopened.panel.isVisible)
+    reopened.hide()
+    print("PASS: companion visibility is restored from preferences and reset to visible")
+
     for (elapsed, expected) in [(0.0, 5), (0.999, 5), (1.0, 4), (2.0, 3), (3.0, 2), (4.0, 1), (4.999, 1)] {
         precondition(BlackoutCountdownFrame(elapsed: elapsed).number == expected)
     }

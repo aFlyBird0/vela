@@ -13,7 +13,8 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/stasel/WebRTC.git", exact: "154.0.0"),
         .package(url: "https://github.com/apple/swift-nio.git", exact: "2.104.0"),
-        .package(url: "https://github.com/apple/swift-nio-ssl.git", exact: "2.37.5")
+        .package(url: "https://github.com/apple/swift-nio-ssl.git", exact: "2.37.5"),
+        .package(url: "https://github.com/apple/swift-nio-http2.git", exact: "1.46.1")
     ],
     targets: [
         .target(name: "TouchLabCore"),
@@ -32,6 +33,7 @@ let package = Package(
             .product(name: "NIOCore", package: "swift-nio"),
             .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOHTTP1", package: "swift-nio"),
+            .product(name: "NIOHTTP2", package: "swift-nio-http2"),
             .product(name: "NIOSSL", package: "swift-nio-ssl")],
             resources: [.copy("Web")], swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "VelaConnect", dependencies: ["VelaLocalization", "RemoteCore", "RemoteRTC"], swiftSettings: [.swiftLanguageMode(.v5)]),

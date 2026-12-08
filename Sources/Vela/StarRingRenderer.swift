@@ -85,6 +85,7 @@ final class StarRingRenderer {
     private(set) var geometryBufferAllocations = 3
     private var liveSurfaces: Surfaces?
     private var reviewSurfaces: Surfaces?
+    private var reviewTarget: (any MTLTexture)?
     private struct ReviewKey: Equatable {
         let phase: Float
         let footprint: Float
@@ -522,10 +523,13 @@ final class StarRingRenderer {
         if reviewSurfaces?.width != side || reviewSurfaces?.bloom.count != bloomLevels {
             reviewSurfaces = makeSurfaces(width: side,height: side,bloomLevels:bloomLevels)
         }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,width: side,height: side,mipmapped: false)
-        descriptor.storageMode = .shared
-        descriptor.usage = [.renderTarget]
-        guard let target = device.makeTexture(descriptor: descriptor), let command = queue.makeCommandBuffer(), let surfaces = reviewSurfaces else { return nil }
+        if reviewTarget?.width != side {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,width: side,height: side,mipmapped: false)
+            descriptor.storageMode = .shared
+            descriptor.usage = [.renderTarget]
+            reviewTarget = device.makeTexture(descriptor: descriptor)
+        }
+        guard let target = reviewTarget, let command = queue.makeCommandBuffer(), let surfaces = reviewSurfaces else { return nil }
         var frame = LiveMaterialSurface.Parameters()
         frame.time = phase;frame.kind = 3;frame.progress = 1;frame.style = 3
         frame.size = SIMD2(Float(side),Float(side));frame.center = frame.size / 2

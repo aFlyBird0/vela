@@ -65,14 +65,39 @@ private struct AgentKind: Sendable {
     }
 }
 
+private func fastBasename(_ path: String) -> String {
+    guard !path.isEmpty else { return "" }
+    var end = path.endIndex
+    while end > path.startIndex {
+        let prev = path.index(before: end)
+        if path[prev] == "/" { end = prev } else { break }
+    }
+    guard end > path.startIndex else { return "/" }
+    if let slash = path[..<end].lastIndex(of: "/") {
+        return String(path[path.index(after: slash)..<end])
+    }
+    return String(path[..<end])
+}
+
 private struct AgentProcess: Sendable {
     let pid: Int32
     let parent: Int32
     let startToken: UInt64?
     let executable: String
+    let basename: String
     let arguments: [String]
     let cpuNanoseconds: UInt64
-    var basename: String { URL(fileURLWithPath: executable).lastPathComponent }
+
+    init(pid: Int32, parent: Int32, startToken: UInt64?, executable: String,
+         arguments: [String], cpuNanoseconds: UInt64) {
+        self.pid = pid
+        self.parent = parent
+        self.startToken = startToken
+        self.executable = executable
+        self.basename = fastBasename(executable)
+        self.arguments = arguments
+        self.cpuNanoseconds = cpuNanoseconds
+    }
 }
 
 private enum AgentCatalog {
@@ -80,7 +105,7 @@ private enum AgentCatalog {
     static let inlineFlags: Set<String> = ["-e", "--eval", "-p", "--print"]
 
     static func match(_ process: AgentProcess, kinds: [AgentKind]) -> (AgentKind, String)? {
-        let argv0 = process.arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let argv0 = process.arguments.first.map(fastBasename)
         for kind in kinds {
             if kind.binaries.contains(process.basename) { return (kind, L("Executable name")) }
             if let argv0, kind.binaries.contains(argv0) { return (kind, "argv[0]") }
@@ -90,7 +115,7 @@ private enum AgentCatalog {
               !inlineFlags.contains(process.arguments[1]),
               let script = process.arguments.dropFirst().first(where: { !$0.hasPrefix("-") })
         else { return nil }
-        let scriptName = URL(fileURLWithPath: script).lastPathComponent
+        let scriptName = fastBasename(script)
         for kind in kinds {
             if kind.binaries.contains(scriptName) || kind.packageMarkers.contains(where: script.contains) {
                 return (kind, L("Script path"))
@@ -108,15 +133,31 @@ private enum ProcessProbe {
         let filled = pids.withUnsafeMutableBytes {
             proc_listpids(UInt32(PROC_UID_ONLY), getuid(), $0.baseAddress, Int32($0.count))
         }
-        return pids.prefix(Int(filled) / MemoryLayout<pid_t>.stride).compactMap(snapshot)
+        let count = Int(filled) / MemoryLayout<pid_t>.stride
+        var pathBytes = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        var argBuffer = [UInt8](repeating: 0, count: 65_536)
+        defer { argBuffer.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+        var result: [AgentProcess] = []
+        result.reserveCapacity(count)
+        for pid in pids.prefix(count) {
+            if let process = snapshot(pid, pathBytes: &pathBytes, argBuffer: &argBuffer) {
+                result.append(process)
+            }
+        }
+        return result
     }
 
-    private static func snapshot(_ pid: pid_t) -> AgentProcess? {
+    private static func snapshot(_ pid: pid_t, pathBytes: inout [UInt8], argBuffer: inout [UInt8]) -> AgentProcess? {
         guard pid > 0 else { return nil }
-        var pathBytes = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(pid, &pathBytes, UInt32(pathBytes.count)) > 0 else { return nil }
-        let path = String(decoding: pathBytes.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        let args = arguments(pid, limit: 16)
+        let pathLen = proc_pidpath(pid, &pathBytes, UInt32(pathBytes.count))
+        guard pathLen > 0 else { return nil }
+        let path = String(decoding: pathBytes[..<Int(pathLen)], as: UTF8.self)
+        let args: [String]
+        if path.hasPrefix("/System/") || path.hasPrefix("/usr/libexec/") {
+            args = []
+        } else {
+            args = arguments(pid, limit: 16, buffer: &argBuffer)
+        }
         var basic = proc_bsdinfo()
         let basicSize = Int32(MemoryLayout<proc_bsdinfo>.size)
         let hasBasic = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &basic, basicSize) == basicSize
@@ -137,23 +178,29 @@ private enum ProcessProbe {
         return (UInt64(info.numer), UInt64(max(1, info.denom)))
     }()
 
-    private static func arguments(_ pid: pid_t, limit: Int) -> [String] {
+    private static func arguments(_ pid: pid_t, limit: Int, buffer: inout [UInt8]) -> [String] {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-        var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
-        var bytes = [UInt8](repeating: 0, count: size)
-        defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-        guard sysctl(&mib, 3, &bytes, &size, nil, 0) == 0 else { return [] }
-        let argc = bytes.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
+        var size = buffer.count
+        var status = sysctl(&mib, 3, &buffer, &size, nil, 0)
+        if status != 0 && errno == ENOMEM {
+            size = 0
+            guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
+            if size > buffer.count { buffer = [UInt8](repeating: 0, count: size) }
+            status = sysctl(&mib, 3, &buffer, &size, nil, 0)
+        }
+        guard status == 0, size > 4 else { return [] }
+        defer { buffer.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, min($0.count, size), 0, min($0.count, size)) } }
+        let argc = buffer.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
         guard argc > 0 else { return [] }
         var index = 4
-        while index < size && bytes[index] != 0 { index += 1 }
-        while index < size && bytes[index] == 0 { index += 1 }
+        while index < size && buffer[index] != 0 { index += 1 }
+        while index < size && buffer[index] == 0 { index += 1 }
         var result: [String] = []
+        result.reserveCapacity(min(argc, limit))
         while index < size && result.count < min(argc, limit) {
             let start = index
-            while index < size && bytes[index] != 0 { index += 1 }
-            result.append(String(decoding: bytes[start..<index], as: UTF8.self))
+            while index < size && buffer[index] != 0 { index += 1 }
+            result.append(String(decoding: buffer[start..<index], as: UTF8.self))
             index += 1
         }
         return result

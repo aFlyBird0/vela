@@ -8,7 +8,7 @@
     reset(){
       this.generation=(this.generation||0)+1;
       for(const tile of this.tiles?.values()||[])tile.image.close?.();
-      this.markers=new Map();this.parts=new Map();this.tiles=new Map();this.current=null;this.frame=null;this.clear();
+      this.markers=new Map();this.parts=new Map();this.tiles=new Map();this.current=null;this.frame=null;this.drawn=false;this.clear();
     }
     key(value){return `${value.epoch}:${value.version}:${value.width}:${value.height}`;}
     validMarker(value){
@@ -25,8 +25,9 @@
         for(const tile of this.tiles.values())tile.image.close?.();
         this.tiles.clear();this.parts.clear();this.generation++;
       }
-      this.current=next;this.clear();
-      if(next)for(const tile of this.tiles.values())if(tile.key===this.key(next))this.draw(tile.image,tile.x,tile.y,next.width,next.height);
+      this.current=next;
+      if(this.drawn){this.clear();this.drawn=false;}
+      if(next)for(const tile of this.tiles.values())if(tile.key===this.key(next)){this.draw(tile.image,tile.x,tile.y,next.width,next.height);this.drawn=true;}
     }
     async receive(value){
       if(!this.validMarker(value))return;
@@ -61,7 +62,7 @@
       let image;try{image=await this.decode(png);}catch{return;}
       if(generation!==this.generation||!this.current||this.key(this.current)!==scene||image.width!==w||image.height!==h){image.close?.();return;}
       if(this.tiles.size>=64){image.close?.();return;}
-      this.tiles.set(key,{image,x,y,key:scene});this.draw(image,x,y,value.width,value.height);
+      this.tiles.set(key,{image,x,y,key:scene});this.draw(image,x,y,value.width,value.height);this.drawn=true;
     }
   }
   root.DesktopLosslessReceiver=LosslessReceiver;

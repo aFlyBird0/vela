@@ -20,37 +20,68 @@ public enum DesktopH264Identity {
         return Data(escaped)
     }
     public static func marker(in data: Data, rtpTimestamp: UInt32) -> DesktopFrameMarker? {
-        let bytes = Array(data.prefix(65536))
-        var starts: [(Int, Int)] = [], i = 0
-        while i + 3 < bytes.count {
-            if bytes[i] == 0 && bytes[i+1] == 0 && bytes[i+2] == 1 { starts.append((i, i+3)); i += 3 }
-            else if bytes[i] == 0 && bytes[i+1] == 0 && bytes[i+2] == 0 && bytes[i+3] == 1 { starts.append((i, i+4)); i += 4 }
-            else { i += 1 }
-        }
-        for (index, start) in starts.enumerated() {
-            let end = index + 1 < starts.count ? starts[index+1].0 : bytes.count
-            guard start.1 < end, bytes[start.1] & 31 == 6 else { continue }
-            var rbsp: [UInt8] = [], zeros = 0
-            for byte in bytes[(start.1+1)..<end] {
-                if zeros >= 2 && byte == 3 { zeros = 0; continue }
-                rbsp.append(byte); zeros = byte == 0 ? zeros + 1 : 0
-            }
-            var cursor = 0
-            while cursor + 2 <= rbsp.count {
-                var type = 0, size = 0
-                while cursor < rbsp.count && rbsp[cursor] == 255 { type += 255; cursor += 1 }
-                guard cursor < rbsp.count else { break }; type += Int(rbsp[cursor]); cursor += 1
-                while cursor < rbsp.count && rbsp[cursor] == 255 { size += 255; cursor += 1 }
-                guard cursor < rbsp.count else { break }; size += Int(rbsp[cursor]); cursor += 1
-                guard size <= rbsp.count - cursor else { break }
-                if type == 5, size > 16, size <= 528, Array(rbsp[cursor..<(cursor+16)]) == uuid,
-                   var marker = try? JSONDecoder().decode(DesktopFrameMarker.self, from: Data(rbsp[(cursor+16)..<(cursor+size)])) {
-                    marker.rtpTimestamp = rtpTimestamp; return marker
+        let limit = min(data.count, 65536)
+        guard limit >= 5 else { return nil }
+        return data.withUnsafeBytes { raw -> DesktopFrameMarker? in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            // Find first Annex-B start code.
+            func nextStartCode(from start: Int) -> (pos: Int, nalStart: Int)? {
+                var p = start
+                while p + 3 < limit {
+                    if base[p] == 0 && base[p + 1] == 0 {
+                        if base[p + 2] == 1 { return (p, p + 3) }
+                        if base[p + 2] == 0 && base[p + 3] == 1 { return (p, p + 4) }
+                    }
+                    p += 1
                 }
-                cursor += size
+                return nil
             }
+            guard var current = nextStartCode(from: 0) else { return nil }
+            var rbsp: [UInt8] = []
+            while current.nalStart < limit {
+                let next = nextStartCode(from: current.nalStart)
+                let end = next?.pos ?? limit
+                let nalType = base[current.nalStart] & 31
+                if nalType == 6 {
+                    rbsp.removeAll(keepingCapacity: true)
+                    rbsp.reserveCapacity(end - current.nalStart)
+                    var zeros = 0
+                    var j = current.nalStart + 1
+                    while j < end {
+                        let byte = base[j]
+                        j += 1
+                        if zeros >= 2 && byte == 3 { zeros = 0; continue }
+                        rbsp.append(byte)
+                        zeros = byte == 0 ? zeros + 1 : 0
+                    }
+                    var cursor = 0
+                    while cursor + 2 <= rbsp.count {
+                        var type = 0, size = 0
+                        while cursor < rbsp.count && rbsp[cursor] == 255 { type += 255; cursor += 1 }
+                        guard cursor < rbsp.count else { break }; type += Int(rbsp[cursor]); cursor += 1
+                        while cursor < rbsp.count && rbsp[cursor] == 255 { size += 255; cursor += 1 }
+                        guard cursor < rbsp.count else { break }; size += Int(rbsp[cursor]); cursor += 1
+                        guard size <= rbsp.count - cursor else { break }
+                        if type == 5, size > 16, size <= 528 {
+                            var matches = true
+                            for k in 0..<16 where rbsp[cursor + k] != uuid[k] { matches = false; break }
+                            if matches,
+                               var marker = try? JSONDecoder().decode(DesktopFrameMarker.self, from: Data(rbsp[(cursor + 16)..<(cursor + size)])) {
+                                marker.rtpTimestamp = rtpTimestamp
+                                return marker
+                            }
+                        }
+                        cursor += size
+                    }
+                } else if nalType >= 1 && nalType <= 5 {
+                    // Vela prepends SEI before VCL slices; stop scanning once video slice data begins.
+                    break
+                }
+                guard let next else { break }
+                current = next
+            }
+            return nil
         }
-        return nil
     }
 }
 

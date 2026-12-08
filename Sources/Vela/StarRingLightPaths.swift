@@ -21,9 +21,20 @@ struct StarRingLightPaths {
     }
 
     @MainActor
-    static func loadGlints() throws -> [Glint] {
+    private static var cachedDocument: Document?
+
+    @MainActor
+    private static func loadDocument() throws -> Document {
+        if let cachedDocument { return cachedDocument }
         let url = Bundle.module.url(forResource:"StarRingPaths",withExtension:"json",subdirectory:"Assets")!
         let document = try JSONDecoder().decode(Document.self,from:Data(contentsOf:url))
+        cachedDocument = document
+        return document
+    }
+
+    @MainActor
+    static func loadGlints() throws -> [Glint] {
+        let document = try loadDocument()
         guard document.version == 1,let dust = document.dust,dust.count<=128,
               dust.allSatisfy({ $0.count==8 && $0.allSatisfy(\.isFinite) && (0.005...0.05).contains($0[2]) }) else {
             throw NSError(domain:"StarRingPaths",code:5)
@@ -52,8 +63,7 @@ struct StarRingLightPaths {
 
     @MainActor
     static func loadLighting() throws -> [LightField] {
-        let url = Bundle.module.url(forResource:"StarRingPaths",withExtension:"json",subdirectory:"Assets")!
-        let document = try JSONDecoder().decode(Document.self,from:Data(contentsOf:url))
+        let document = try loadDocument()
         guard document.version == 1,let fields = document.lighting,fields.count <= 80,
               fields.allSatisfy({ $0.count == 8 && $0.allSatisfy(\.isFinite) && $0[2]>0 && $0[3]>0 }) else {
             throw NSError(domain:"StarRingPaths",code:4)

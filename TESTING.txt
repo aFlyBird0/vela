@@ -29,9 +29,9 @@ fakes. Live Metal drawable checks need a visible desktop; an obscured window mak
 those checks INCONCLUSIVE. These tests do not prove real unattended lock behavior.
 The native language switching check restores the original language selection.
 The focused --check-settings-controls command verifies native compact switches,
-hover scrollbar rendering, stable scrolling, and the companion blackout button
-with an inert action. It creates no hotkeys, power assertions, or remote services
-and can run alongside Vela.
+hover scrollbar rendering, stable scrolling, companion visibility preferences,
+and the companion blackout button with an inert action. It creates no hotkeys,
+power assertions, or remote services and can run alongside Vela.
 Run the full --self-test in an isolated desktop session to avoid conflicts with
 another running Vela instance's hotkeys and real pointer/focus state.
 

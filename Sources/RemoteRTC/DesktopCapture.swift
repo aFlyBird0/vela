@@ -79,20 +79,30 @@ private final class DesktopFrameOutput: NSObject, SCStreamOutput, SCStreamDelega
     }
     deinit { heartbeat?.cancel() }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        count("received")
         guard type == .screen, sampleBuffer.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let info = attachments.first, let status = info[.status] as? Int else { count("invalid"); return }
-        count("status_\(status)")
+              let info = attachments.first, let status = info[.status] as? Int else {
+            lock.lock(); counters["received", default: 0] += 1; counters["invalid", default: 0] += 1; lock.unlock()
+            return
+        }
+        let statusKey = status == SCFrameStatus.complete.rawValue ? "status_0" : "status_\(status)"
         guard status == SCFrameStatus.complete.rawValue,
-              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            lock.lock(); counters["received", default: 0] += 1; counters[statusKey, default: 0] += 1; lock.unlock()
+            return
+        }
         let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let nanoseconds = CMTimeConvertScale(timestamp, timescale: 1_000_000_000, method: .default).value
         let now = ProcessInfo.processInfo.systemUptime
         let age = now - Double(nanoseconds) / 1_000_000_000
-        guard age < 0.25 else { count("staleFramesDropped"); return }
+        guard age < 0.25 else {
+            lock.lock(); counters["received", default: 0] += 1; counters[statusKey, default: 0] += 1; counters["staleFramesDropped", default: 0] += 1; lock.unlock()
+            return
+        }
         let dirty = (info[.dirtyRects] as? [CGRect]).map { $0.contains { !$0.isEmpty } } ?? true
         lock.lock()
+        counters["received", default: 0] += 1
+        counters[statusKey, default: 0] += 1
         guard !stopped, now >= acceptFramesAfter else { lock.unlock(); return }
         if pending != nil { counters["pendingFramesReplaced", default: 0] += 1 }
         pending = (pixelBuffer, nanoseconds, dirty || pending?.2 == true)
@@ -302,11 +312,11 @@ public final class DesktopCapture {
         output.source.adaptOutputFormat(toWidth: Int32(decision.width), height: Int32(decision.height), fps: Int32(decision.fps))
         format["width"] = decision.width; format["height"] = decision.height; format["fps"] = decision.fps
     }
+    nonisolated private static let sharedCIContext = CIContext(options: [.cacheIntermediates: false])
     public func losslessTiles() async -> [DesktopLosslessChunk] {
         guard let (pixels, marker) = output?.losslessSnapshot() else { return [] }
         let worker = Task.detached(priority: .utility) { () -> [DesktopLosslessChunk] in
-            let context = CIContext(options: [.cacheIntermediates: false])
-            guard let image = context.createCGImage(CIImage(cvPixelBuffer: pixels),
+            guard let image = Self.sharedCIContext.createCGImage(CIImage(cvPixelBuffer: pixels),
                 from: CGRect(x: 0, y: 0, width: marker.width, height: marker.height), format: .RGBA8,
                 colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) else { return [] }
             var packets: [DesktopLosslessChunk] = [], byteCount = 0

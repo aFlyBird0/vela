@@ -379,6 +379,88 @@ final class RemoteServerTests: XCTestCase {
         } catch { await server.stop(); session.invalidateAndCancel(); throw error }
     }
 
+    func testRemoteHTTPSNegotiatesHTTP2AndFallsBackToHTTP11KeepAlive() async throws {
+        final class ProtocolRecordingTrust: NSObject, URLSessionDelegate, URLSessionTaskDelegate, @unchecked Sendable {
+            let expected: Data
+            let lock = NSLock()
+            var protocols: [String] = []
+            init(expected: Data) { self.expected = expected }
+            func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+                guard let trust = challenge.protectionSpace.serverTrust,
+                      let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                      let leaf = chain.first else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+                let der = SecCertificateCopyData(leaf) as Data
+                let pem = "-----BEGIN CERTIFICATE-----\n" + der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed]) + "\n-----END CERTIFICATE-----\n"
+                if Data(pem.utf8) == expected { completionHandler(.useCredential, URLCredential(trust: trust)) }
+                else { completionHandler(.cancelAuthenticationChallenge, nil) }
+            }
+            func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+                if let proto = metrics.transactionMetrics.last?.networkProtocolName {
+                    lock.lock(); protocols.append(proto); lock.unlock()
+                }
+            }
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-https-h2-\(UUID())")
+        let files = RemoteFiles(directory: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try RemoteCertificate.prepare(files: files, addresses: [])
+        let server = RemoteHTTPS()
+        let port = Int.random(in: 42000...58000)
+        let delegate = ProtocolRecordingTrust(expected: try Data(contentsOf: files.certificateURL))
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        do {
+            try await server.start(addresses: [], port: port, files: files) { request in
+                request.path == "/err" ? .error("Bad", status: 400) : .json(["path": request.path])
+            }
+            // 1. Verify HTTP/2 (h2) negotiation and concurrent stream multiplexing.
+            try await withThrowingTaskGroup(of: (Int, String?).self) { group in
+                for i in 0..<8 {
+                    let url = URL(string: "https://127.0.0.1:\(port)/h2-\(i)")!
+                    group.addTask {
+                        let (_, response) = try await session.data(from: url)
+                        let http = try XCTUnwrap(response as? HTTPURLResponse)
+                        return (http.statusCode, http.value(forHTTPHeaderField: "Connection"))
+                    }
+                }
+                for try await (status, connectionHeader) in group {
+                    XCTAssertEqual(status, 200)
+                    XCTAssertNil(connectionHeader)
+                }
+            }
+            let (_, errResponse) = try await session.data(from: URL(string: "https://127.0.0.1:\(port)/err")!)
+            XCTAssertEqual((errResponse as? HTTPURLResponse)?.statusCode, 400)
+            // Stream errors must not tear down the HTTP/2 connection.
+            let (_, afterErr) = try await session.data(from: URL(string: "https://127.0.0.1:\(port)/after-err")!)
+            XCTAssertEqual((afterErr as? HTTPURLResponse)?.statusCode, 200)
+            let negotiated = delegate.lock.withLock { delegate.protocols }
+            XCTAssertTrue(negotiated.contains("h2"), "Expected h2 negotiation, got \(negotiated)")
+
+            // 2. Verify HTTP/1.1 fallback with Keep-Alive and Connection: close on 400.
+            let curl = Process()
+            curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+            curl.arguments = [
+                "--http1.1", "--silent", "--show-error", "--include",
+                "--cacert", files.certificateURL.path,
+                "https://127.0.0.1:\(port)/h1-a",
+                "https://127.0.0.1:\(port)/err"
+            ]
+            let pipe = Pipe()
+            curl.standardOutput = pipe
+            try curl.run()
+            curl.waitUntilExit()
+            XCTAssertEqual(curl.terminationStatus, 0)
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).lowercased()
+            XCTAssertTrue(output.contains("http/1.1 200 ok"))
+            XCTAssertTrue(output.contains("connection: keep-alive"))
+            XCTAssertTrue(output.contains("http/1.1 400 bad request"))
+            XCTAssertTrue(output.contains("connection: close"))
+
+            await server.stop()
+            session.invalidateAndCancel()
+        } catch { await server.stop(); session.invalidateAndCancel(); throw error }
+    }
+
     @MainActor
     func testIPv6HostAndOriginValidation() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-ipv6-\(UUID())")

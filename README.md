@@ -87,7 +87,7 @@ The unsigned check output is `.build/offline-bundle/Vela.app`. Set `VELA_OUTPUT_
 
 ## Everyday use
 
-Vela starts with keep-awake off and the companion visible. Use the menu bar or hover over the companion to reveal keep-awake, Agent watch, mode, and Settings controls.
+Vela starts with keep-awake off. The companion is visible by default, and Vela remembers whether you show or hide it across launches. Use the menu bar or hover over the companion to reveal keep-awake, Agent watch, mode, and Settings controls.
 
 Open **Settings → Shortcuts** to set or clear global shortcuts. **Control + Option + Command + K** toggles keep-awake using the selected mode by default. You can also assign a shortcut to start keep-awake in each of the three modes, toggle Agent watch, or disconnect physical displays. **Start closed-lid keep-awake** selects closed-lid mode and starts it after any required administrator approval. The disconnect shortcut starts the same countdown as the menu command.
 

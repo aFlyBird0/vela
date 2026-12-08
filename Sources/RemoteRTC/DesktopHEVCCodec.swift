@@ -41,51 +41,73 @@ enum DesktopHEVCFormat {
         let length = CMBlockBufferGetDataLength(block)
         guard length > 0, length <= maximumAccessUnit else { return nil }
         var output = Data(), headerLength: Int32 = 0, setCount = 0
+        output.reserveCapacity(length + (keyframe ? 256 : 64))
         guard CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, parameterSetIndex: 0, parameterSetPointerOut: nil,
             parameterSetSizeOut: nil, parameterSetCountOut: &setCount, nalUnitHeaderLengthOut: &headerLength) == noErr,
               (1...4).contains(headerLength), setCount <= 16 else { return nil }
+        let startCode: [UInt8] = [0, 0, 0, 1]
         if keyframe {
             for index in 0..<setCount {
                 var pointer: UnsafePointer<UInt8>?, size = 0
                 guard CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, parameterSetIndex: index, parameterSetPointerOut: &pointer,
                     parameterSetSizeOut: &size, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
                       let pointer, size > 0, size <= 65536 else { return nil }
-                output.append(contentsOf: [0,0,0,1]); output.append(pointer, count: size)
+                output.append(contentsOf: startCode); output.append(pointer, count: size)
             }
         }
         // Copy handles non-contiguous CMBlockBuffers without reading past an individual segment.
         var payload = Data(count: length)
         let status = payload.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
         guard status == noErr else { return nil }
-        var cursor = 0
-        while cursor < payload.count {
-            guard payload.count - cursor >= Int(headerLength) else { return nil }
-            var size = 0
-            for _ in 0..<headerLength { size = size * 256 + Int(payload[cursor]); cursor += 1 }
-            guard size >= 2, size <= payload.count - cursor else { return nil }
-            output.append(contentsOf: [0,0,0,1]); output.append(payload.subdata(in: cursor..<(cursor + size))); cursor += size
+        let ok = payload.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
+            var cursor = 0
+            while cursor < length {
+                guard length - cursor >= Int(headerLength) else { return false }
+                var size = 0
+                for _ in 0..<headerLength { size = size * 256 + Int(base[cursor]); cursor += 1 }
+                guard size >= 2, size <= length - cursor else { return false }
+                output.append(contentsOf: startCode)
+                output.append(base.advanced(by: cursor), count: size)
+                cursor += size
+            }
+            return true
         }
+        guard ok else { return nil }
         return output.count <= maximumAccessUnit ? output : nil
     }
 
     static func nalUnits(_ data: Data) -> [Data]? {
-        guard !data.isEmpty, data.count <= maximumAccessUnit else { return nil }
-        let bytes = [UInt8](data)
-        var starts: [(Int, Int)] = [], cursor = 0
-        while cursor + 3 < bytes.count {
-            if bytes[cursor] == 0 && bytes[cursor+1] == 0 && bytes[cursor+2] == 1 { starts.append((cursor, cursor+3)); cursor += 3 }
-            else if bytes[cursor] == 0 && bytes[cursor+1] == 0 && bytes[cursor+2] == 0 && bytes[cursor+3] == 1 { starts.append((cursor, cursor+4)); cursor += 4 }
-            else { cursor += 1 }
-            guard starts.count <= 4096 else { return nil }
+        let count = data.count
+        guard count > 0, count <= maximumAccessUnit else { return nil }
+        return data.withUnsafeBytes { raw -> [Data]? in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            var starts: [(Int, Int)] = []
+            var cursor = 0
+            while cursor + 3 < count {
+                if base[cursor] == 0 && base[cursor + 1] == 0 {
+                    if base[cursor + 2] == 1 {
+                        starts.append((cursor, cursor + 3)); cursor += 3
+                        guard starts.count <= 4096 else { return nil }
+                        continue
+                    } else if base[cursor + 2] == 0 && base[cursor + 3] == 1 {
+                        starts.append((cursor, cursor + 4)); cursor += 4
+                        guard starts.count <= 4096 else { return nil }
+                        continue
+                    }
+                }
+                cursor += 1
+            }
+            guard !starts.isEmpty, starts[0].0 == 0 else { return nil }
+            var units: [Data] = []
+            units.reserveCapacity(starts.count)
+            for (index, start) in starts.enumerated() {
+                let end = index + 1 < starts.count ? starts[index + 1].0 : count
+                guard end - start.1 >= 2, base[start.1] & 0x80 == 0, base[start.1 + 1] & 7 != 0 else { return nil }
+                units.append(Data(bytes: base.advanced(by: start.1), count: end - start.1))
+            }
+            return units
         }
-        guard !starts.isEmpty, starts[0].0 == 0 else { return nil }
-        var units: [Data] = []
-        for (index, start) in starts.enumerated() {
-            let end = index + 1 < starts.count ? starts[index+1].0 : bytes.count
-            guard end - start.1 >= 2, bytes[start.1] & 0x80 == 0, bytes[start.1+1] & 7 != 0 else { return nil }
-            units.append(Data(bytes[start.1..<end]))
-        }
-        return units
     }
 }
 

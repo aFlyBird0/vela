@@ -284,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         // No startup assertion and no restoration of an enabled session after relaunch.
         if CommandLine.arguments.contains("--show-settings") { showSettings() }
-        pet.show()
+        pet.showIfPreferred()
         updateMenu()
         updater.start()
         if let warning = defaults.string(forKey: "pendingLidRestoreWarning") {
@@ -685,10 +685,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func togglePetDisplay() {
         if pet.panel.isVisible { closePet() }
-        else { pet.show(); updateMenu() }
+        else {
+            pet.setVisibilityPreference(true)
+            updateMenu()
+        }
     }
 
-    @objc func closePet() { pet.hide(); updateMenu() }
+    @objc func closePet() {
+        pet.setVisibilityPreference(false)
+        updateMenu()
+    }
 
     @objc func showSettings() { settings.show() }
 

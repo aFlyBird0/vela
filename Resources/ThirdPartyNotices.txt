@@ -40,6 +40,7 @@ WebRTC 154.0.0 prebuilt macOS framework: https://github.com/stasel/WebRTC
 WebRTC project: https://webrtc.org (BSD license; upstream binary notice included).
 SwiftNIO 2.104.0: https://github.com/apple/swift-nio
 SwiftNIO SSL 2.37.5: https://github.com/apple/swift-nio-ssl
+SwiftNIO HTTP/2 1.46.1: https://github.com/apple/swift-nio-http2
 Transitive Swift Atomics, Collections and System versions are fixed in Package.resolved.
 Their Apache 2.0 licenses, Swift Runtime Library exceptions where applicable,
 NIO notices and llhttp license are bundled in Resources/RemoteLicenses.

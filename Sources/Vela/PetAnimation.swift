@@ -28,14 +28,19 @@ struct PetMood: Decodable {
 }
 
 struct PetAnimation {
-    static var catalog: [(id: String, title: String)] { [
-        ("idle", L("Everyday")), ("curious", L("Curious")), ("happy", L("Happy")), ("listening", L("Listening")),
-        ("playful", L("Playful")), ("thinking", L("Thinking")), ("surprised", L("Surprised")), ("proud", L("Proud")),
-        ("searching", L("Looking Around")), ("shy", L("Shy")), ("working", L("Focused")), ("laughing", L("Laughing")),
-        ("confused", L("Confused")), ("excited", L("Excited")), ("suspicious", L("Suspicious")), ("bored", L("Bored")),
-        ("celebrate", L("Celebrating")), ("angry", L("Angry")), ("drowsy", L("Drowsy")), ("scared", L("Startled")),
-        ("sad", L("Sad")), ("sleeping", L("Napping"))
-    ] }
+    static let catalogKeys: [(id: String, titleKey: String)] = [
+        ("idle", "Everyday"), ("curious", "Curious"), ("happy", "Happy"), ("listening", "Listening"),
+        ("playful", "Playful"), ("thinking", "Thinking"), ("surprised", "Surprised"), ("proud", "Proud"),
+        ("searching", "Looking Around"), ("shy", "Shy"), ("working", "Focused"), ("laughing", "Laughing"),
+        ("confused", "Confused"), ("excited", "Excited"), ("suspicious", "Suspicious"), ("bored", "Bored"),
+        ("celebrate", "Celebrating"), ("angry", "Angry"), ("drowsy", "Drowsy"), ("scared", "Startled"),
+        ("sad", "Sad"), ("sleeping", "Napping")
+    ]
+    static var catalog: [(id: String, title: String)] {
+        catalogKeys.map { ($0.id, L($0.titleKey)) }
+    }
+    private static let winkMoods: Set<String> = ["idle", "happy", "excited", "curious", "playful"]
+    private static let upbeatMoods: Set<String> = ["excited", "playful", "celebrate", "laughing"]
     struct Frame {
         let mood: String
         let from: Int
@@ -50,6 +55,24 @@ struct PetAnimation {
         let gazeY: Double
     }
     let moods: [String: PetMood]
+    private let moodDurations: [Double]
+    let cycleDuration: Double
+
+    init(moods: [String: PetMood]) {
+        self.moods = moods
+        var durations: [Double] = []
+        durations.reserveCapacity(Self.catalogKeys.count)
+        var total = 0.0
+        for entry in Self.catalogKeys {
+            let mood = moods[entry.id]!
+            let step = min(1.2, max(0.75, mood.holdSeconds.reduce(0, +) / 4))
+            let dur = max(3.6, Double(mood.eyes.count) * step + 0.6)
+            durations.append(dur)
+            total += dur
+        }
+        self.moodDurations = durations
+        self.cycleDuration = total
+    }
 
     func eyeStep(_ mood: PetMood) -> Double {
         min(1.2, max(0.75, mood.holdSeconds.reduce(0, +) / 4))
@@ -58,24 +81,24 @@ struct PetAnimation {
         let mood = moods[id]!
         return max(3.6, Double(mood.eyes.count) * eyeStep(mood) + 0.6)
     }
-    var cycleDuration: Double { Self.catalog.map { duration($0.id) }.reduce(0, +) }
 
     func frame(at rawTime: Double, override: String? = nil, reduced: Bool = false) -> Frame {
         let time = rawTime.isFinite ? max(0, rawTime) : 0
         var local = time.truncatingRemainder(dividingBy: cycleDuration)
         var moodIndex = 0
-        while local >= duration(Self.catalog[moodIndex].id), moodIndex < Self.catalog.count - 1 {
-            local -= duration(Self.catalog[moodIndex].id)
+        let count = Self.catalogKeys.count
+        while moodIndex < count - 1, local >= moodDurations[moodIndex] {
+            local -= moodDurations[moodIndex]
             moodIndex += 1
         }
-        let name = override.flatMap { moods[$0] == nil ? nil : $0 } ?? Self.catalog[moodIndex].id
+        let name = override.flatMap { moods[$0] == nil ? nil : $0 } ?? Self.catalogKeys[moodIndex].id
         let mood = moods[name]!
         if override != nil { local = time.truncatingRemainder(dividingBy: duration(name)) }
         let step = eyeStep(mood)
         let phase = local / step
         let index = min(mood.eyes.count - 1, Int(phase))
         let from = index > 0 ? mood.eyes[index - 1] :
-            (override == nil ? moods[Self.catalog[(moodIndex + Self.catalog.count - 1) % Self.catalog.count].id]!.eyes.last! : mood.eyes.last!)
+            (override == nil ? moods[Self.catalogKeys[(moodIndex + count - 1) % count].id]!.eyes.last! : mood.eyes.last!)
         let progress = Int(phase) >= mood.eyes.count ? 1 : min(1, (phase - floor(phase)) / 0.48)
         // A damped response gives eye transitions a soft spring-like arrival.
         let blend = min(1, max(0, 1 - exp(-7 * progress) * cos(7 * progress)))
@@ -92,9 +115,9 @@ struct PetAnimation {
         default: 1
         }
         let lid = min(blinkLid, restingLid)
-        let wink = ["idle", "happy", "excited", "curious", "playful"].contains(name)
+        let wink = Self.winkMoods.contains(name)
             && time.truncatingRemainder(dividingBy: 11.3) > 10.95
-        let upbeat = ["excited", "playful", "celebrate", "laughing"].contains(name)
+        let upbeat = Self.upbeatMoods.contains(name)
         var rotation = sin(time * 0.9) * 0.04
         var bounce = sin(time * 1.8) * 0.016
         var squash = 1 + sin(time * 2.1) * 0.016

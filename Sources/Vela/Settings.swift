@@ -244,6 +244,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
     func show() {
         refresh()
+        remoteSettings.setPollingActive(true)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -452,10 +453,16 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     func windowDidBecomeKey(_ notification: Notification) {
         refreshLoginItem()
         refreshInputMonitoring()
+        remoteSettings.setPollingActive(true)
         remoteSettings.refresh()
     }
 
-    private func sizeChanged(_ size: Double) { pet.resize(to: size); pet.savePosition(); refresh() }
+    private func sizeChanged(_ size: Double) {
+        pet.resize(to: size)
+        pet.savePosition()
+        sizeBar.size = pet.petSize
+        sizeBar.setAccessibilityLabel(L("Companion size {0} pt. Drag or use arrow keys to adjust", "\(Int(pet.petSize))"))
+    }
     private func preview(shape: PetShape, mood: String?) -> NSImage {
         NSImage(size: NSSize(width: 64, height: 64), flipped: true) { [geometry = pet.view.geometry] _ in
             let preview = PetView(geometry: geometry)
@@ -599,6 +606,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     }
 
     func windowWillClose(_ notification: Notification) {
+        remoteSettings.setPollingActive(false)
         palettePicker.popover.close()
         restPalettePicker.popover.close()
         shapePopover.close()

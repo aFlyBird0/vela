@@ -115,10 +115,21 @@ final class RemoteSettingsController: NSObject {
                                  SettingsStyle.row(L("Public certificate"), export)]),
             errorLabel, helpLabel
         ], to: view)
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
-        }
         refresh()
+    }
+
+    func setPollingActive(_ active: Bool) {
+        if active {
+            guard timer == nil else { return }
+            let next = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+            next.tolerance = 0.25
+            timer = next
+        } else {
+            timer?.invalidate()
+            timer = nil
+        }
     }
     @objc private func checkRelay() {
         guard let service, service.cloudOnline, !checkingRelay else { return }

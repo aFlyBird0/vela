@@ -222,14 +222,16 @@ final class PalettePickerController: NSViewController, NSPopoverDelegate {
     }
     func popoverDidClose(_ notification: Notification) { popover.contentViewController = nil }
 
-    func refresh() {
-        LocalizationUI.refresh(view)
-        if let rootStack {
-            let fitting = rootStack.fittingSize
-            let size = NSSize(width: max(360, ceil(fitting.width) + 24),
-                              height: max(target == .resting ? 430 : 390, ceil(fitting.height) + 24))
-            view.setFrameSize(size)
-            popover.contentSize = size
+    func refresh(layout: Bool = true) {
+        if layout {
+            LocalizationUI.refresh(view)
+            if let rootStack {
+                let fitting = rootStack.fittingSize
+                let size = NSSize(width: max(360, ceil(fitting.width) + 24),
+                                  height: max(target == .resting ? 430 : 390, ceil(fitting.height) + 24))
+                view.setFrameSize(size)
+                popover.contentSize = size
+            }
         }
         let selectedPalette = target == .awake ? pet.view.palette : pet.view.restPalette
         let customColor = target == .awake ? pet.view.customColor : pet.view.restColor ?? .systemOrange
@@ -283,7 +285,7 @@ final class PalettePickerController: NSViewController, NSPopoverDelegate {
         if editingEye { pet.setEyeColor(color) }
         else if target == .awake { pet.setCustomColor(color) }
         else { pet.setRestColor(color) }
-        refresh()
+        refresh(layout: false)
         onChange?()
     }
     @objc private func hueChanged() {
