@@ -119,7 +119,10 @@ function Companion() {
     <div class="companion-echo" aria-hidden="true"></div>
     <button type="button" class="companion" aria-label={t("petAction")} data-greeting={greeting.pipe(map(String))} onClick={greet}>
       <span class="companion-body" aria-hidden="true">
-        <span class="companion-eye"></span><span class="companion-eye"></span>
+        <span class="companion-face">
+          <span class="companion-eye"></span>
+          <span class="companion-eye"></span>
+        </span>
       </span>
       <span class="companion-caption" aria-hidden="true">{t("petCaption")}</span>
     </button>

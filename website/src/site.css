@@ -282,19 +282,32 @@ small, .release-meta, figcaption {
   animation: companion-breathe 4.8s ease-in-out infinite;
 }
 
-.companion-eye {
+.companion-face {
   position: absolute;
-  top: 33%;
+  top: 39%;
   left: 30%;
-  width: 10%;
-  height: 22%;
-  border-radius: 60%;
-  background: var(--pet-ink);
-  rotate: -22deg;
-  animation: companion-blink 6.1s ease-in-out infinite;
+  width: 38%;
+  height: 15%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  animation: companion-look 9s ease-in-out infinite;
 }
 
-.companion-eye + .companion-eye { top: 35%; left: 58%; width: 8%; height: 20%; }
+.companion-eye {
+  width: 28%;
+  height: 100%;
+  border-radius: 55% 45% 47% 53% / 54% 54% 46% 46%;
+  background: var(--pet-ink);
+  rotate: -7deg;
+  animation: companion-blink 6.4s ease-in-out infinite;
+}
+
+.companion-eye + .companion-eye {
+  width: 25%;
+  height: 91%;
+  rotate: 5deg;
+}
 
 .companion-caption {
   position: absolute;
@@ -313,9 +326,17 @@ small, .release-meta, figcaption {
   animation: companion-greet 550ms ease-in-out both;
 }
 
-.companion[data-greeting="true"] .companion-eye + .companion-eye {
+.companion[data-greeting="true"] .companion-face { animation: none; }
+
+.companion[data-greeting="true"] .companion-eye {
+  width: 36%;
+  height: 65%;
+  border: solid var(--pet-ink);
+  border-width: clamp(2px, 0.24vw, 3.5px);
+  border-bottom-width: 0;
+  border-radius: 50% 50% 28% 28% / 79% 79% 21% 21%;
+  background: transparent;
   animation: none;
-  scale: 1 0.22;
 }
 
 @keyframes companion-breathe {
@@ -324,8 +345,14 @@ small, .release-meta, figcaption {
 }
 
 @keyframes companion-blink {
-  0%, 66%, 70%, 100% { scale: 1 1; }
-  68% { scale: 1 0.12; }
+  0%, 51%, 56%, 81%, 86%, 100% { scale: 1 1; }
+  53%, 83% { scale: 1 0.12; }
+}
+
+@keyframes companion-look {
+  0%, 22%, 61%, 100% { transform: translate(0, 0); }
+  33%, 49% { transform: translate(10%, -12%); }
+  73%, 85% { transform: translate(-9%, 8%); }
 }
 
 @keyframes companion-greet {
@@ -355,13 +382,15 @@ small, .release-meta, figcaption {
 @media (prefers-contrast: more), (forced-colors: active) {
   .companion-echo { display: none; }
   .companion-body { outline: 1px solid currentColor; }
-  .companion .companion-body { animation: none; }
+  .companion[data-greeting] .companion-body,
+  .companion-face,
   .companion-eye { animation: none; }
 }
 
 @media (forced-colors: active) {
+  :root[data-theme] .hero-art { --pet-ink: ButtonFace; }
   .companion-body { forced-color-adjust: none; background: ButtonText; }
-  .companion-eye { forced-color-adjust: none; background: ButtonFace; }
+  .companion-eye { forced-color-adjust: none; }
 }
 
 .features, .download-panel { scroll-margin-top: 1.25rem; }
