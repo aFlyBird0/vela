@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 404" width="920" height="404">
+  <defs>
+    <linearGradient id="petGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF8A4C"/>
+      <stop offset="100%" stop-color="#F95738"/>
+    </linearGradient>
+    <linearGradient id="glassGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#F1F5F9" stop-opacity="0.92"/>
+    </linearGradient>
+    <clipPath id="leftScreenClip">
+      <rect x="38" y="108" width="326" height="210"/>
+    </clipPath>
+    <pattern id="clickThroughHatch" width="10" height="10" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="0" x2="0" y2="10" stroke="#10B981" stroke-opacity="0.16" stroke-width="2"/>
+    </pattern>
+  </defs>
+
+  <!-- Outer Card (readable in both GitHub Light and Dark themes) -->
+  <rect x="4" y="4" width="912" height="396" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="28" y="34" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0F172A">
+    Vela 桌宠边缘自动吸附与悬停弹出 · 几何与交互机制
+  </text>
+  <text x="28" y="55" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#475569">
+    PetPanel 始终固定在屏幕 visibleFrame 内 · HoverPetContainer 硬件边界裁切 (clipsToBounds) · 透明区点击穿透 · 极边缘悬停走廊防抖
+  </text>
+
+  <!-- ==================== LEFT CARD: DOCKED & PEEKING ==================== -->
+  <rect x="24" y="72" width="414" height="266" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="38" y="84" width="224" height="24" rx="12" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1"/>
+  <text x="50" y="100" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#C2410C">
+    ① 平时贴边收起 (collapseProgress = 1)
+  </text>
+
+  <!-- Desktop vs Off-screen / Adjacent Display -->
+  <rect x="38" y="116" width="326" height="176" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="364" y="116" width="60" height="176" fill="#F1F5F9"/>
+  <text x="52" y="136" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="11" fill="#64748B">
+    桌面工作区 (底层代码编辑器 / 浏览器)
+  </text>
+
+  <!-- Stationary PetPanel frame (186 pt wide, flush to visibleFrame.maxX = 364) -->
+  <rect x="178" y="148" width="186" height="122" rx="8" fill="none" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="186" y="163" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#64748B">
+    PetPanel (固定不越界)
+  </text>
+
+  <!-- Click-through region -->
+  <rect x="182" y="170" width="154" height="94" rx="6" fill="url(#clickThroughHatch)" stroke="#34D399" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="259" y="212" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="11" font-weight="600" fill="#047857">
+    透明点击穿透区
+  </text>
+  <text x="259" y="228" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#059669">
+    alpha = 0 · hitTest → nil
+  </text>
+  <text x="259" y="244" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="10" fill="#047857">
+    不挡底层窗口点击与滚动条
+  </text>
+
+  <!-- Ghost clipped portion outside visibleFrame.maxX (62% hidden) -->
+  <g transform="translate(373, 206) rotate(-12.5)">
+    <circle cx="0" cy="0" r="26" fill="#F95738" fill-opacity="0.14" stroke="#F95738" stroke-opacity="0.4" stroke-width="1.2" stroke-dasharray="3 3"/>
+  </g>
+
+  <!-- Visible Peeking Companion clipped cleanly at x = 364 (~38% visible) -->
+  <g clip-path="url(#leftScreenClip)">
+    <g transform="translate(373, 206) rotate(-12.5)">
+      <circle cx="0" cy="0" r="26" fill="url(#petGrad)"/>
+      <!-- Inward-glancing eyes -->
+      <ellipse cx="-12.5" cy="-2.5" rx="3.5" ry="4.5" fill="#FFFFFF" transform="rotate(-6 -12.5 -2.5)"/>
+      <ellipse cx="1.5" cy="-2.0" rx="3.1" ry="4.0" fill="#FFFFFF" transform="rotate(5 1.5 -2.0)"/>
+    </g>
+  </g>
+
+  <!-- Screen Edge Line (x = 364) -->
+  <line x1="364" y1="112" x2="364" y2="298" stroke="#334155" stroke-width="2.2"/>
+  <text x="394" y="142" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#475569">
+    屏幕边缘
+  </text>
+  <text x="394" y="156" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="9.5" fill="#64748B">
+    或双屏接缝
+  </text>
+  <text x="394" y="256" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="9.5" fill="#94A3B8">
+    裁切隐藏
+  </text>
+  <text x="394" y="269" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="9.5" fill="#94A3B8">
+    62% 身体
+  </text>
+
+  <!-- Bottom note inside Left Card -->
+  <text x="40" y="314" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="11" fill="#334155">
+    • 仅探出 ~38% (10–48 pt)，内倾 12.5° 且眼神朝内；控制栏完全隐藏
+  </text>
+
+  <!-- ==================== CENTER TRANSITION ARROWS ==================== -->
+  <text x="460" y="186" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#2563EB">
+    移入
+  </text>
+  <path d="M 444 195 L 474 195" stroke="#2563EB" stroke-width="2" stroke-linecap="round"/>
+  <path d="M 469 190 L 475 195 L 469 200" fill="none" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <path d="M 475 218 L 445 218" stroke="#64748B" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M 450 213 L 444 218 L 450 223" fill="none" stroke="#64748B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="460" y="236" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="10" fill="#64748B">
+    移出
+  </text>
+
+  <!-- ==================== RIGHT CARD: HOVER SPRING POP-OUT ==================== -->
+  <rect x="482" y="72" width="414" height="266" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="496" y="84" width="242" height="24" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1"/>
+  <text x="508" y="100" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#1D4ED8">
+    ② 悬停弹簧跳出 (collapseProgress = 0)
+  </text>
+
+  <!-- Desktop vs Off-screen -->
+  <rect x="496" y="116" width="326" height="176" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="822" y="116" width="60" height="176" fill="#F1F5F9"/>
+
+  <!-- Stationary PetPanel frame (same screen coordinates!) -->
+  <rect x="636" y="148" width="186" height="122" rx="8" fill="none" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="5 4"/>
+
+  <!-- Fitts's-Law Anti-Oscillation Hover Corridor (L-shaped union of edge corridor + pet + toolbar) -->
+  <path d="M 730 154 L 820 154 L 820 266 L 640 266 L 640 232 L 730 232 Z"
+        fill="#E0F2FE" fill-opacity="0.65" stroke="#0284C7" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="564" y="176" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#0369A1">
+    悬停保持走廊
+  </text>
+  <text x="564" y="192" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="10" fill="#0284C7">
+    贴边 1px 不反复抽搐
+  </text>
+  <path d="M 602 182 L 725 182" stroke="#0284C7" stroke-width="1" stroke-dasharray="2 2"/>
+
+  <!-- Spring jump arc from edge (812, 204) to popped-out center (772, 192) -->
+  <path d="M 814 205 Q 794 166 774 188" fill="none" stroke="#F97316" stroke-width="1.8" stroke-dasharray="3 3"/>
+
+  <!-- Full Popped-Out Companion -->
+  <g transform="translate(772, 194)">
+    <circle cx="0" cy="0" r="26" fill="url(#petGrad)"/>
+    <ellipse cx="-8" cy="-2.2" rx="3.6" ry="4.5" fill="#FFFFFF" transform="rotate(-6 -8 -2.2)"/>
+    <ellipse cx="7.5" cy="-2.0" rx="3.3" ry="4.1" fill="#FFFFFF" transform="rotate(5 7.5 -2.0)"/>
+  </g>
+
+  <!-- Liquid Glass 5-button Controls Bar -->
+  <rect x="642" y="236" width="174" height="26" rx="13" fill="url(#glassGrad)" stroke="#CBD5E1" stroke-width="1.2"/>
+  <!-- 5 button glyphs: Power, Agent, Mode, Blackout, Settings -->
+  <circle cx="660" cy="249" r="7.5" fill="#DBEAFE"/>
+  <path d="M 660 244 L 660 249 M 656.5 246 A 4.8 4.8 0 1 0 663.5 246" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="677" y1="241" x2="677" y2="257" stroke="#E2E8F0" stroke-width="1"/>
+
+  <rect x="688" y="243" width="13" height="11" rx="3" fill="none" stroke="#334155" stroke-width="1.4"/>
+  <circle cx="692" cy="248.5" r="1.2" fill="#334155"/>
+  <circle cx="697" cy="248.5" r="1.2" fill="#334155"/>
+  <line x1="711" y1="241" x2="711" y2="257" stroke="#E2E8F0" stroke-width="1"/>
+
+  <rect x="721" y="243" width="14" height="10" rx="2" fill="none" stroke="#334155" stroke-width="1.4"/>
+  <line x1="725" y1="255.5" x2="731" y2="255.5" stroke="#334155" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="745" y1="241" x2="745" y2="257" stroke="#E2E8F0" stroke-width="1"/>
+
+  <circle cx="762" cy="249" r="5.5" fill="none" stroke="#334155" stroke-width="1.4"/>
+  <path d="M 758 253 L 766 245" stroke="#334155" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="779" y1="241" x2="779" y2="257" stroke="#E2E8F0" stroke-width="1"/>
+
+  <circle cx="796" cy="249" r="4.8" fill="none" stroke="#334155" stroke-width="1.5" stroke-dasharray="2.4 1.8"/>
+  <circle cx="796" cy="249" r="1.8" fill="#334155"/>
+
+  <!-- Screen Edge Line (x = 822) -->
+  <line x1="822" y1="112" x2="822" y2="298" stroke="#334155" stroke-width="2.2"/>
+
+  <!-- Mouse Cursor near right edge -->
+  <g transform="translate(806, 202)">
+    <path d="M 0 0 L 0 15 L 4.2 11.6 L 7.2 17.5 L 9.8 16.3 L 6.8 10.4 L 12 10.4 Z" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Bottom note inside Right Card -->
+  <text x="498" y="314" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="11" fill="#334155">
+    • 0.28s 阻尼弹簧 + 4.5 pt 轻跳弹出，Liquid Glass 工具栏同步淡入
+  </text>
+
+  <!-- ==================== FOOTER PILLS ==================== -->
+  <rect x="24" y="350" width="290" height="34" rx="8" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="169" y="371" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="11" font-weight="500" fill="#1E293B">
+    吸附触发：拖至左右边缘 ≤ 36 pt 松手 / 右键菜单
+  </text>
+
+  <rect x="326" y="350" width="286" height="34" rx="8" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="469" y="371" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="11" font-weight="500" fill="#1E293B">
+    零窗口抖动：仅平移子视图，Metal 纹理零重分配
+  </text>
+
+  <rect x="624" y="350" width="272" height="34" rx="8" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="760" y="371" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="11" font-weight="500" fill="#1E293B">
+    开关入口：设置 → 外观 → 桌宠 → 边缘自动吸附
+  </text>
+</svg>
