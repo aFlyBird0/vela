@@ -1,5 +1,4 @@
 const svgNamespace = "http://www.w3.org/2000/svg";
-const filterId = "vela-header-refraction";
 const displacementScale = 24;
 
 function svgElement(name, attributes) {
@@ -28,7 +27,7 @@ function drawDisplacement(context, width, height, radius) {
       const edgeX = Math.abs(horizontal) - halfWidth + radius;
       const cornerX = Math.max(edgeX, 0);
       const cornerY = Math.max(edgeY, 0);
-      const corner = Math.hypot(cornerX, cornerY);
+      const corner = Math.sqrt(cornerX * cornerX + cornerY * cornerY);
       const distance = corner + Math.min(Math.max(edgeX, edgeY), 0) - radius;
       const fraction = Math.min(1, Math.max(0, 1 + distance / rim));
       const bend = 108 * fraction * fraction * (3 - 2 * fraction);
@@ -46,10 +45,10 @@ function drawDisplacement(context, width, height, radius) {
   return canvas.toDataURL("image/png");
 }
 
-export function installHeaderRefraction(header) {
+export function installGlassRefraction(surfaces) {
   // WebKit and Gecko keep the CSS blur fallback for SVG backdrop references.
-  if (!header || !navigator.userAgent.includes("Chrome/") ||
-      !CSS.supports("backdrop-filter", `url(#${filterId})`) ||
+  if (!surfaces.length || !navigator.userAgent.includes("Chrome/") ||
+      !CSS.supports("backdrop-filter", "url(#vela-glass)") ||
       !("ResizeObserver" in window)) return;
 
   const context = document.createElement("canvas").getContext("2d");
@@ -58,33 +57,41 @@ export function installHeaderRefraction(header) {
   const svg = svgElement("svg", { width: 0, height: 0, "aria-hidden": "true", focusable: "false" });
   svg.style.position = "absolute";
   const defs = svgElement("defs", {});
-  const filter = svgElement("filter", {
-    id: filterId, x: 0, y: 0, filterUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB",
-  });
-  const map = svgElement("feImage", { x: 0, y: 0, result: "displacement", preserveAspectRatio: "none" });
-  filter.append(map, svgElement("feDisplacementMap", {
-    in: "SourceGraphic", in2: "displacement", scale: displacementScale, xChannelSelector: "R", yChannelSelector: "G",
-  }));
-  defs.append(filter);
   svg.append(defs);
   document.body.append(svg);
 
-  let lastSize;
-  const observer = new ResizeObserver(() => {
-    const bounds = header.getBoundingClientRect();
-    const width = Math.round(bounds.width);
-    const height = Math.round(bounds.height);
-    const radius = Math.min(height / 2, parseFloat(getComputedStyle(header).borderTopLeftRadius));
-    const size = `${width}×${height}×${radius}`;
-    if (!width || !height || size === lastSize) return;
+  const lenses = new Map();
+  const observer = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const lens = lenses.get(target);
+      const bounds = target.getBoundingClientRect();
+      const width = Math.round(bounds.width);
+      const height = Math.round(bounds.height);
+      const radius = Math.min(width / 2, height / 2, parseFloat(getComputedStyle(target).borderTopLeftRadius));
+      const size = `${width}×${height}×${radius}`;
+      if (!width || !height || size === lens.size) continue;
 
-    lastSize = size;
-    for (const element of [filter, map]) {
-      element.setAttribute("width", width);
-      element.setAttribute("height", height);
+      lens.size = size;
+      for (const element of [lens.filter, lens.map]) {
+        element.setAttribute("width", width);
+        element.setAttribute("height", height);
+      }
+      lens.map.setAttribute("href", drawDisplacement(context, width, height, radius));
+      target.dataset.refracting = "true";
     }
-    map.setAttribute("href", drawDisplacement(context, width, height, radius));
-    header.dataset.refracting = "true";
   });
-  observer.observe(header);
+  surfaces.forEach((surface, index) => {
+    const id = `vela-glass-${index}`;
+    const filter = svgElement("filter", {
+      id, x: 0, y: 0, filterUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB",
+    });
+    const map = svgElement("feImage", { x: 0, y: 0, result: "displacement", preserveAspectRatio: "none" });
+    filter.append(map, svgElement("feDisplacementMap", {
+      in: "SourceGraphic", in2: "displacement", scale: displacementScale, xChannelSelector: "R", yChannelSelector: "G",
+    }));
+    defs.append(filter);
+    lenses.set(surface, { filter, map });
+    surface.style.setProperty("--glass-refraction", `url(#${id})`);
+    observer.observe(surface);
+  });
 }

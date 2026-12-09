@@ -3,7 +3,7 @@ import { BehaviorSubject, combineLatest, map, startWith, Subject, switchMap, tim
 import copy from "./copy.json";
 import fallback from "./release-fallback.json";
 import { repository, releasesApi, releasesUrl, selectDownload } from "./releases.mjs";
-import { installHeaderRefraction } from "./header-glass.mjs";
+import { installGlassRefraction } from "./glass.mjs";
 import { icon } from "./icons.jsx";
 import comic from "../assets/vela-comic.avif";
 import orbit from "../assets/vela-orbit.avif";
@@ -130,7 +130,7 @@ function DisplayDemo() {
   const outcome = combineLatest([displayCopy, displaysDisconnected]).pipe(
     map(([message, disconnected]) => disconnected ? message.virtualStatus : message.physicalStatus)
   );
-  return <section class="display-demo" id="display-demo" aria-labelledby="display-demo-title">
+  return <section class="display-demo glass-surface" id="display-demo" aria-labelledby="display-demo-title">
     <div class="display-demo-header">
       <h2 id="display-demo-title">{displayText("title")}</h2>
       <div class="display-controls" role="group" aria-label={displayText("controlLabel")}>
@@ -217,7 +217,7 @@ function Companion() {
 function App() {
   return <>
     <a class="skip-link" href="#main">{t("skip")}</a>
-    <header class="site-header">
+    <header class="site-header glass-surface">
       <div class="header-inner">
         {Brand()}
         <nav aria-label={t("nav")}>
@@ -244,7 +244,7 @@ function App() {
           <p class="hero-description">{t("heroText")}</p>
           <div class="hero-action">
             {DownloadButton()}
-            <a class="secondary-button" href="#display-demo">{t("previewCta")}</a>
+            <a class="secondary-button glass-surface" href="#display-demo">{t("previewCta")}</a>
           </div>
           <small class="hero-requirements">{t("requirements")}</small>
         </div>
@@ -314,7 +314,7 @@ function App() {
 }
 
 render(() => <App />, document.getElementById("app"));
-installHeaderRefraction(document.querySelector(".site-header"));
+installGlassRefraction(document.querySelectorAll(".glass-surface"));
 
 try {
   const response = await fetch(releasesApi, { signal: AbortSignal.timeout(5000) });
