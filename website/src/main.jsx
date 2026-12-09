@@ -166,11 +166,11 @@ function App() {
         </div>
       </div>
     </header>
-    <main class="container" id="main">
+    <main id="main">
       <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
+        <div class="container hero-copy">
           <p class="eyebrow">{t("heroLabel")}</p>
-          <h1 id="hero-title">{t("heroFirst")}<br /><em>{t("heroSecond")}</em></h1>
+          <h1 id="hero-title"><span>{t("heroFirst")}</span>{" "}<em>{t("heroSecond")}</em></h1>
           <p class="hero-description">{t("heroText")}</p>
           <div class="hero-action">
             {DownloadButton()}
@@ -180,39 +180,43 @@ function App() {
         {Storyboard()}
       </section>
       <section class="features" id="features" aria-labelledby="features-title">
-        <div class="feature-heading">
-          <div>
-            <p class="eyebrow">{t("features")}</p>
-            <h2 id="features-title">{t("featureHeading")}</h2>
+        <div class="container">
+          <div class="feature-heading">
+            <div>
+              <p class="eyebrow">{t("features")}</p>
+              <h2 id="features-title">{t("featureHeading")}</h2>
+            </div>
+            {Companion()}
           </div>
-          {Companion()}
-        </div>
-        <div class="feature-layout">
-          <div class="feature-list" role="group" aria-label={t("demoLabel")}>
-            {FeatureRow(0, "awake")}
-            {FeatureRow(1, "agent")}
-            {FeatureRow(2, "remote")}
+          <div class="feature-layout">
+            <div class="feature-list" role="group" aria-label={t("demoLabel")}>
+              {FeatureRow(0, "awake")}
+              {FeatureRow(1, "agent")}
+              {FeatureRow(2, "remote")}
+            </div>
+            {Preview()}
           </div>
-          {Preview()}
         </div>
       </section>
       <section class="download-panel" id="download" aria-labelledby="download-title">
-        <div>
-          <p class="eyebrow">{t("download")}</p>
-          <h2 id="download-title">{t("downloadHeading")}</h2>
-          <p>{t("install")}</p>
-        </div>
-        <div class="release">
-          {DownloadButton()}
-          <p class="release-meta">
-            {combineLatest([download, messages]).pipe(map(([release, message]) =>
-              `v${release.version} · ${message.signedDmg} · ${(release.size / 1e6).toFixed(1)} MB`
-            ))}
-          </p>
-          <small>{t("requirements")}</small>
-          <div class="release-links">
-            <a href={download.pipe(map((release) => release.notesUrl))}>{t("releaseNotes")}</a>
-            <a href={checksum} hidden={download.pipe(map((release) => !release.checksumUrl))}>{t("checksums")}</a>
+        <div class="container download-inner">
+          <div class="download-copy">
+            <p class="eyebrow">{t("download")}</p>
+            <h2 id="download-title">{t("downloadHeading")}</h2>
+            <p>{t("install")}</p>
+          </div>
+          <div class="release">
+            {DownloadButton()}
+            <p class="release-meta">
+              {combineLatest([download, messages]).pipe(map(([release, message]) =>
+                `v${release.version} · ${message.signedDmg} · ${(release.size / 1e6).toFixed(1)} MB`
+              ))}
+            </p>
+            <small>{t("requirements")}</small>
+            <div class="release-links">
+              <a href={download.pipe(map((release) => release.notesUrl))}>{t("releaseNotes")}</a>
+              <a href={checksum} hidden={download.pipe(map((release) => !release.checksumUrl))}>{t("checksums")}</a>
+            </div>
           </div>
         </div>
       </section>
