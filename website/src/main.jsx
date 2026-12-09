@@ -1,0 +1,222 @@
+import { render } from "@xsolid/dom";
+import { BehaviorSubject, combineLatest, map, startWith, Subject, switchMap, timer } from "rxjs";
+import copy from "./copy.json";
+import fallback from "./release-fallback.json";
+import { repository, releasesApi, releasesUrl, selectDownload } from "./releases.mjs";
+import { icon } from "./icons.jsx";
+import orbit from "../assets/vela-orbit.avif";
+import "./site.css";
+
+function readPreference(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function savePreference(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The controls also work when browser storage is unavailable.
+  }
+}
+
+const locale = new BehaviorSubject(readPreference("vela.site.language") === "zh-CN" ? "zh-CN" : "en");
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const storedTheme = readPreference("vela.site.theme");
+const theme = new BehaviorSubject(storedTheme ?? (systemTheme.matches ? "dark" : "light"));
+const feature = new BehaviorSubject(0);
+const download = new BehaviorSubject(fallback);
+
+const messages = locale.pipe(map((language) => copy[language]));
+const t = (key) => messages.pipe(map((message) => message[key]));
+const themeLabel = combineLatest([theme, messages]).pipe(
+  map(([mode, message]) => mode === "dark" ? message.light : message.dark)
+);
+const demo = combineLatest([messages, feature]).pipe(
+  map(([message, index]) => message.demos[index])
+);
+const downloadUrl = download.pipe(map((release) => release.downloadUrl));
+const checksum = download.pipe(map((release) => release.checksumUrl));
+const greet = new Subject();
+const greeting = greet.pipe(
+  switchMap(() => timer(1000).pipe(map(() => false), startWith(true))),
+  startWith(false)
+);
+
+locale.subscribe((language) => {
+  document.documentElement.lang = language;
+  document.title = copy[language].title;
+});
+theme.subscribe((mode) => { document.documentElement.dataset.theme = mode; });
+systemTheme.addEventListener("change", (event) => {
+  if (!readPreference("vela.site.theme")) theme.next(event.matches ? "dark" : "light");
+});
+
+function toggleLanguage() {
+  const language = locale.value === "en" ? "zh-CN" : "en";
+  locale.next(language);
+  savePreference("vela.site.language", language);
+}
+
+function toggleTheme() {
+  const mode = theme.value === "light" ? "dark" : "light";
+  theme.next(mode);
+  savePreference("vela.site.theme", mode);
+}
+
+function Brand() {
+  return <a class="brand" href="#top">
+    <img src="./favicon.svg" width="28" height="28" alt="" />
+    <span>Vela</span>
+  </a>;
+}
+
+function DownloadButton() {
+  return <a class="primary-button" href={downloadUrl}>
+    {icon("download")}{t("downloadMac")}
+  </a>;
+}
+
+function FeatureRow(index, glyph) {
+  const item = messages.pipe(map((message) => message.demos[index]));
+  return <button type="button" class="feature-row" aria-pressed={feature.pipe(map((active) => String(active === index)))} aria-controls="feature-preview" onClick={() => feature.next(index)}>
+    <span class="feature-icon">{icon(glyph)}</span>
+    <span>
+      <span class="feature-title">{item.pipe(map(({ title }) => title))}</span>
+      <span class="feature-summary">{item.pipe(map(({ summary }) => summary))}</span>
+    </span>
+  </button>;
+}
+
+function Preview() {
+  return <figure class="feature-preview" id="feature-preview">
+    <div class="preview-window">
+      <div class="preview-bar">
+        <span class="window-controls" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>{demo.pipe(map(({ heading }) => heading))}</span>
+        <span class="preview-name">Vela</span>
+      </div>
+      <div class="preview-body">
+        {[0, 1, 2].map((index) =>
+          <div class="preview-row">
+            <span>{demo.pipe(map(({ rows }) => rows[index][0]))}</span>
+            <span class={index === 0 ? "preview-status is-active" : "preview-status"}>{demo.pipe(map(({ rows }) => rows[index][1]))}</span>
+          </div>
+        )}
+        <p>{demo.pipe(map(({ note }) => note))}</p>
+      </div>
+    </div>
+    <figcaption>{t("previewNote")}</figcaption>
+  </figure>;
+}
+
+function Companion() {
+  return <div class="hero-art">
+    <img src={orbit} width="1280" height="960" alt="" fetchpriority="high" />
+    <div class="companion-echo" aria-hidden="true"></div>
+    <button type="button" class="companion" aria-label={t("petAction")} data-greeting={greeting.pipe(map(String))} onClick={greet}>
+      <span class="companion-body" aria-hidden="true">
+        <span class="companion-eye"></span><span class="companion-eye"></span>
+      </span>
+      <span class="companion-caption" aria-hidden="true">{t("petCaption")}</span>
+    </button>
+    <span class="sr-only" role="status">
+      {combineLatest([messages, greeting]).pipe(map(([message, active]) => active ? message.petReply : ""))}
+    </span>
+  </div>;
+}
+
+function App() {
+  return <>
+    <a class="skip-link" href="#main">{t("skip")}</a>
+    <header class="site-header" id="top">
+      <div class="header-inner">
+        {Brand()}
+        <nav aria-label={t("nav")}>
+          <a href="#features">{t("features")}</a>
+          <a href="#download">{t("download")}</a>
+        </nav>
+        <div class="header-tools">
+          <a class="icon-button github-link" href={repository} aria-label="GitHub" title="GitHub">{icon("github")}</a>
+          <button type="button" class="language-button" aria-label={t("language")} title={t("language")} onClick={toggleLanguage}>
+            {locale.pipe(map((language) => language === "en" ? "中文" : "EN"))}
+          </button>
+          <button type="button" class="icon-button" aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
+            {theme.pipe(map((mode) => icon(mode === "dark" ? "sun" : "moon")))}
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="container" id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">{t("heroLabel")}</p>
+          <h1 id="hero-title">{t("heroFirst")}<br /><em>{t("heroSecond")}</em></h1>
+          <p class="hero-description">{t("heroText")}</p>
+          <div class="hero-action">
+            {DownloadButton()}
+            <small>{t("requirements")}</small>
+          </div>
+        </div>
+        {Companion()}
+      </section>
+      <section class="features" id="features" aria-labelledby="features-title">
+        <p class="eyebrow">{t("features")}</p>
+        <h2 id="features-title">{t("featureHeading")}</h2>
+        <div class="feature-layout">
+          <div class="feature-list" role="group" aria-label={t("demoLabel")}>
+            {FeatureRow(0, "awake")}
+            {FeatureRow(1, "agent")}
+            {FeatureRow(2, "remote")}
+          </div>
+          {Preview()}
+        </div>
+      </section>
+      <section class="download-panel" id="download" aria-labelledby="download-title">
+        <div>
+          <p class="eyebrow">{t("download")}</p>
+          <h2 id="download-title">{t("downloadHeading")}</h2>
+          <p>{t("install")}</p>
+        </div>
+        <div class="release">
+          {DownloadButton()}
+          <p class="release-meta">
+            {combineLatest([download, messages]).pipe(map(([release, message]) =>
+              `v${release.version} · ${message.signedDmg} · ${(release.size / 1e6).toFixed(1)} MB`
+            ))}
+          </p>
+          <small>{t("requirements")}</small>
+          <div class="release-links">
+            <a href={download.pipe(map((release) => release.notesUrl))}>{t("releaseNotes")}</a>
+            <a href={checksum} hidden={download.pipe(map((release) => !release.checksumUrl))}>{t("checksums")}</a>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        {Brand()}
+        <div class="footer-links">
+          <a href={locale.pipe(map((language) => `${repository}/blob/main/README${language === "en" ? "" : ".zh-CN"}.md`))}>{t("docs")}</a>
+          <a href={releasesUrl}>{t("otherReleases")}</a>
+          <a href={repository}>{t("source")}</a>
+        </div>
+      </div>
+    </footer>
+  </>;
+}
+
+render(() => <App />, document.getElementById("app"));
+
+try {
+  const response = await fetch(releasesApi, { signal: AbortSignal.timeout(5000) });
+  if (response.ok) {
+    const release = selectDownload(await response.json());
+    if (release) download.next(release);
+  }
+} catch {
+  // The verified release bundled with the site remains available.
+}

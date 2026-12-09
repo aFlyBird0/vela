@@ -5,7 +5,7 @@
 **Keeping watch. Keeping you connected.**  
 替你值守，随时相连。
 
-[English](README.md)
+[Vela 官网与下载](https://aiomni.github.io/vela/) · [English](README.md)
 
 Vela 是一个原生 macOS 桌面伙伴，集保持唤醒、本机 Agent 自动值守与远程桌面于一体。你可以和桌面上的小家伙互动，也可以离开电脑，让它保持工作运行，并从其他设备接回桌面。
 
@@ -165,6 +165,18 @@ Vela 先验证远程访问权限，再隔离物理屏，收到虚拟屏的新画
 网页和 Vela Connect 都可以 **锁定 Mac 并恢复物理屏**。需要直接展示桌面时，可选择 **在物理屏上显示当前桌面** 并确认。检测到网络短暂中断后，最多保留 30 秒供重连。结束连接时会请求锁定 Mac 并恢复原来的显示布局。本机键盘、鼠标或触控板操作可触发恢复。
 
 此功能需要 Vela 在当前已登录的本机会话中运行，并且 Mac 在网络上可达。无人值守前，请先确认远程端能看到真实系统锁屏，并现场观察每块物理屏在连接、解锁和恢复过程中的表现。屏幕背光和显示器提示可能因屏幕、扩展坞和 macOS 版本而异。
+
+## 官网开发
+
+产品官网位于 `website/`，使用 Rspack、xsolid 和 Node.js 24。
+
+```sh
+cd website
+npm ci
+npm run dev
+```
+
+本地预览地址为 `http://127.0.0.1:4173`。`npm test` 检查发布包选择，`npm run build` 生成 `website/dist/`。[Pages 工作流](.github/workflows/pages.yml) 部署 `main` 上的官网变更。下载按钮从 GitHub Releases 选择已签名的 Apple 芯片版 DMG，API 不可用时使用随站点保存的版本。
 
 ## 开发与检查
 

@@ -1,0 +1,186 @@
+{
+  "en": {
+    "title": "Vela — A native companion for your Mac",
+    "skip": "Skip to content",
+    "nav": "Main navigation",
+    "features": "Features",
+    "download": "Download",
+    "language": "Switch to Simplified Chinese",
+    "light": "Switch to light appearance",
+    "dark": "Switch to dark appearance",
+    "heroLabel": "A native companion for your Mac",
+    "heroFirst": "Keeping watch.",
+    "heroSecond": "Keeping you connected.",
+    "heroText": "Keep your Mac awake for long jobs, watch local coding agents, and return to your desktop from wherever you work.",
+    "downloadMac": "Download for Mac",
+    "requirements": "macOS 26+ · Apple silicon",
+    "featureHeading": "Ready when you are.",
+    "demoLabel": "Feature preview",
+    "previewNote": "Illustrative preview",
+    "demos": [
+      {
+        "title": "Keep awake",
+        "summary": "Choose when your Mac, display, or closed-lid session stays awake.",
+        "heading": "Keep awake",
+        "rows": [
+          [
+            "Display awake",
+            "On"
+          ],
+          [
+            "System awake",
+            "Available"
+          ],
+          [
+            "Closed-lid mode",
+            "Available"
+          ]
+        ],
+        "note": "Set a duration or keep a session running until you stop it."
+      },
+      {
+        "title": "Agent watch",
+        "summary": "Keep your Mac awake while a local coding agent is working.",
+        "heading": "Local coding agents",
+        "rows": [
+          [
+            "Codex",
+            "Working"
+          ],
+          [
+            "Claude Code",
+            "Idle"
+          ],
+          [
+            "Gemini CLI",
+            "Idle"
+          ]
+        ],
+        "note": "Set a grace period for idle agents and choose your own executable names."
+      },
+      {
+        "title": "Remote desktop",
+        "summary": "Reach your Mac from a browser or the included Vela Connect app.",
+        "heading": "Vela Connect",
+        "rows": [
+          [
+            "Connection",
+            "Connected"
+          ],
+          [
+            "Display",
+            "Virtual · HiDPI"
+          ],
+          [
+            "Transport",
+            "WebRTC"
+          ]
+        ],
+        "note": "Authenticate to connect, then choose a physical or virtual display."
+      }
+    ],
+    "downloadHeading": "Make yourself at home.",
+    "install": "Open the disk image and drag Vela to Applications. Vela Connect is included.",
+    "releaseNotes": "Release notes",
+    "checksums": "SHA-256 checksums",
+    "otherReleases": "All releases",
+    "docs": "Documentation",
+    "source": "Source code",
+    "signedDmg": "Signed DMG",
+    "petAction": "Say hello to Vela",
+    "petCaption": "Say hello",
+    "petReply": "Vela says hello!"
+  },
+  "zh-CN": {
+    "title": "Vela — 你的 Mac 原生伴侣",
+    "skip": "跳转到内容",
+    "nav": "主导航",
+    "features": "功能",
+    "download": "下载",
+    "language": "切换到英文",
+    "light": "切换到浅色外观",
+    "dark": "切换到深色外观",
+    "heroLabel": "你的 Mac 原生伴侣",
+    "heroFirst": "守候在侧，",
+    "heroSecond": "随时相连。",
+    "heroText": "长任务运行时，让 Mac 保持唤醒。交给 Vela 留意本地编程 Agent，也让你在外随时连回桌面。",
+    "downloadMac": "下载 Mac 版",
+    "requirements": "macOS 26 或更高版本 · Apple 芯片",
+    "featureHeading": "随时待命。",
+    "demoLabel": "功能预览",
+    "previewNote": "功能示意",
+    "demos": [
+      {
+        "title": "保持唤醒",
+        "summary": "按需让屏幕或系统保持唤醒，也可在合盖时继续运行。",
+        "heading": "保持唤醒",
+        "rows": [
+          [
+            "屏幕保持唤醒",
+            "已开启"
+          ],
+          [
+            "系统保持唤醒",
+            "可用"
+          ],
+          [
+            "合盖模式",
+            "可用"
+          ]
+        ],
+        "note": "可以设定唤醒时长，也可以持续到你手动停止。"
+      },
+      {
+        "title": "Agent 监测",
+        "summary": "本地编程 Agent 工作时，让 Mac 自动保持唤醒。",
+        "heading": "本地编程 Agent",
+        "rows": [
+          [
+            "Codex",
+            "工作中"
+          ],
+          [
+            "Claude Code",
+            "空闲"
+          ],
+          [
+            "Gemini CLI",
+            "空闲"
+          ]
+        ],
+        "note": "可设置空闲宽限时间，也可以添加自定义 Agent 的可执行文件名。"
+      },
+      {
+        "title": "远程桌面",
+        "summary": "通过浏览器或随附的 Vela Connect 连回你的 Mac。",
+        "heading": "Vela Connect",
+        "rows": [
+          [
+            "连接状态",
+            "已连接"
+          ],
+          [
+            "显示器",
+            "虚拟 · HiDPI"
+          ],
+          [
+            "传输协议",
+            "WebRTC"
+          ]
+        ],
+        "note": "验证身份后即可连接，并选择物理显示器或虚拟显示器。"
+      }
+    ],
+    "downloadHeading": "把 Vela 带回桌面。",
+    "install": "打开磁盘映像，将 Vela 拖入「应用程序」。安装包已包含 Vela Connect。",
+    "releaseNotes": "版本说明",
+    "checksums": "SHA-256 校验值",
+    "otherReleases": "所有版本",
+    "docs": "使用文档",
+    "source": "源代码",
+    "signedDmg": "已签名的 DMG",
+    "petAction": "向 Vela 打声招呼",
+    "petCaption": "打个招呼",
+    "petReply": "Vela 向你打招呼！"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "vela-website",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "rspack serve --mode development",
+    "build": "rspack build --mode production",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.1",
+    "@fontsource-variable/newsreader": "5.3.1",
+    "rxjs": "7.8.2",
+    "xsolid": "https://codeload.github.com/xsolidjs/xsolid/tar.gz/88383c559aca61cf2dd0cb59b1f5cece8c37c99a"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.17",
+    "@rspack/cli": "2.3.7",
+    "@rspack/core": "2.3.7",
+    "@rspack/dev-server": "2.2.3",
+    "@solidjs/babel-plugin": "2.0.0-rc.5",
+    "babel-loader": "10.1.1"
+  }
+}

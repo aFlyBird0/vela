@@ -4,7 +4,7 @@
 
 **Keeping watch. Keeping you connected.**
 
-[Chinese version](README.zh-CN.md)
+[Vela website and download](https://aiomni.github.io/vela/) · [Chinese version](README.zh-CN.md)
 
 Vela is a native macOS desktop companion that keeps your Mac available while you work, watches local coding agents, and lets you reconnect to your desktop from another device. It combines a small interactive character with practical keep-awake and remote desktop controls.
 
@@ -164,6 +164,18 @@ Vela authenticates the controller, isolates the virtual display, and waits for f
 In the browser or Vela Connect, **Lock Mac and restore physical displays** requests a macOS lock before restoring the display layout. **Show desktop on physical displays** requires separate confirmation. A transient transport interruption keeps the layout isolated for up to 30 seconds after detection. Ending the connection requests a lock and restores the original display layout. Local keyboard, mouse, or trackpad input triggers recovery.
 
 This preview requires Vela to be running in the current logged-in console session and the Mac to remain network-reachable. Before using it unattended, verify that the real password screen is visible remotely and observe each physical panel through connection, unlock, and recovery. Panel backlight and monitor OSD behavior vary by display, dock, and macOS version.
+
+## Website development
+
+The product site is a static Rspack + xsolid SPA in `website/` and uses Node.js 24.
+
+```sh
+cd website
+npm ci
+npm run dev
+```
+
+The preview runs at `http://127.0.0.1:4173`. Run `npm test` to check release selection and `npm run build` to write `website/dist/`. The [Pages workflow](.github/workflows/pages.yml) deploys website changes from `main`. The download buttons select a signed Apple silicon DMG from GitHub Releases and fall back to the release stored with the site when the API is unavailable.
 
 ## Development and checks
 
