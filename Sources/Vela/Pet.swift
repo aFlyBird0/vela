@@ -957,7 +957,7 @@ final class PetController {
             panel.setFrameOrigin(NSPoint(x: defaults.double(forKey: "petX"), y: defaults.double(forKey: "petY")))
             fitOnScreen()
         } else { resetPosition() }
-        setEnabled(false)
+        setKeepAwakeState(manual: false, holdingAssertion: false)
         setKeepAwakeMode(.display)
         setAgentWatchEnabled(false)
         view.colorStyle = ColorTransitionStyle(rawValue: defaults.string(forKey: "colorStyle") ?? "") ?? .radial
@@ -1134,17 +1134,17 @@ final class PetController {
         onShapeChange?()
     }
 
-    func setEnabled(_ enabled: Bool) {
-        powerButton.state = enabled ? .on : .off
-        powerButton.image = enabled ? Self.powerIcon : Self.powerInactiveIcon
+    func setKeepAwakeState(manual: Bool, holdingAssertion: Bool) {
+        powerButton.state = manual ? .on : .off
+        powerButton.image = manual ? Self.powerIcon : Self.powerInactiveIcon
         powerButton.image?.size = Self.controlIconSize
         powerButton.imageScaling = .scaleProportionallyDown
-        powerButton.contentTintColor = enabled ? .controlAccentColor : .secondaryLabelColor
-        powerButton.layer?.backgroundColor = enabled
+        powerButton.contentTintColor = manual ? .controlAccentColor : .secondaryLabelColor
+        powerButton.layer?.backgroundColor = manual
             ? NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor : NSColor.clear.cgColor
-        powerButton.helpText = enabled ? L("Keep-awake is on · Click to turn off") : L("Keep-awake is off · Click to turn on")
-        powerButton.setAccessibilityLabel(enabled ? L("Turn off keep-awake") : L("Turn on keep-awake"))
-        view.isAwake = enabled
+        powerButton.helpText = manual ? L("Manual keep-awake is on · Click to turn off") : L("Manual keep-awake is off · Click to turn on")
+        powerButton.setAccessibilityLabel(manual ? L("Turn off keep-awake") : L("Turn on keep-awake"))
+        view.isAwake = holdingAssertion
         view.needsDisplay = true
     }
 

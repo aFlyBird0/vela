@@ -307,7 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc func toggle() {
-        if power.isEnabled || duty.source == .manual {
+        if duty.source == .manual {
             power.disable()
             stopWakeCountdown()
             applyDutyEffects(duty.select(.off, mode: keepAwakeMode, observation: watchObservation()))
@@ -604,14 +604,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func updateMenu(now: Date = Date()) {
         let heat = PowerSafetyMonitor.heat()
-        toggleItem.title = duty.source == .manual || power.isEnabled ? L("Turn off keep-awake") : L("Turn on keep-awake")
-        toggleItem.state = power.isEnabled ? .on : .off
-        pet?.setEnabled(power.isEnabled)
+        let manual = duty.source == .manual
+        let agentWatch = duty.source == .agent
+        toggleItem.title = manual ? L("Turn off keep-awake") : L("Turn on keep-awake")
+        toggleItem.state = manual ? .on : .off
+        pet?.setKeepAwakeState(manual: manual, holdingAssertion: power.isEnabled)
         pet?.setKeepAwakeMode(keepAwakeMode)
         pet?.setDutyPhase(duty.phase)
-        pet?.setAgentWatchEnabled(duty.source == .agent)
-        agentWatchItem.title = duty.source == .agent ? L("Turn off Agent watch") : L("Turn on Agent watch")
-        agentWatchItem.state = duty.source == .agent ? .on : .off
+        pet?.setAgentWatchEnabled(agentWatch)
+        agentWatchItem.title = agentWatch ? L("Turn off Agent watch") : L("Turn on Agent watch")
+        agentWatchItem.state = agentWatch ? .on : .off
         let activityMode = WatchSettingsController.activityMode(from: defaults)
         for item in activityModeItem.submenu?.items ?? [] {
             item.state = item.representedObject as? String == activityMode.rawValue ? .on : .off
@@ -648,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let button = status?.button {
             button.image = statusIcon
             let stateLabel: String?
-            if power.isEnabled && duty.source != .agent {
+            if manual && power.isEnabled {
                 switch idleTimer.phase {
                 case .waiting: stateLabel = nil
                 case .counting: stateLabel = wakeDeadline.map { WakeDuration.remainingLabel(until: $0, now: now) }

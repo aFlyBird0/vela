@@ -89,6 +89,8 @@ The unsigned check output is `.build/offline-bundle/Vela.app`. Set `VELA_OUTPUT_
 
 Vela starts with keep-awake off. The companion is visible by default, and Vela remembers whether you show or hide it across launches. Use the menu bar or hover over the companion to reveal keep-awake, Agent watch, mode, and Settings controls.
 
+Agent watch automatically keeps the Mac awake while a monitored Agent is active and during its idle grace period. Click Keep Awake during Agent watch to switch to manual keep-awake.
+
 Open **Settings → Shortcuts** to set or clear global shortcuts. **Control + Option + Command + K** toggles keep-awake using the selected mode by default. You can also assign a shortcut to start keep-awake in each of the three modes, toggle Agent watch, or disconnect physical displays. **Start closed-lid keep-awake** selects closed-lid mode and starts it after any required administrator approval. The disconnect shortcut starts the same countdown as the menu command.
 
 Choose **Disconnect physical displays** from the Vela menu in the menu bar or hover over the companion and click its blackout button. Each screen shows a five-second countdown. The background fades from transparent to black as the numbers count down. Press **Esc** to cancel. You can keep using the keyboard and mouse without resetting the countdown.

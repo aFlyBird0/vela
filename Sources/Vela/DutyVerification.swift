@@ -129,4 +129,58 @@ func verifyPowerModes() throws {
     precondition(IOPMAssertionCopyProperties(oldDisplayID) == nil)
     power.disable()
     print("PASS: display/system assertions and both lid assertions exist, remain idempotent and release cleanly")
+    try verifyKeepAwakeControls()
+}
+
+@MainActor
+private func verifyKeepAwakeControls() throws {
+    let suite = "Vela.keep-awake-controls.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    let delegate = AppDelegate(defaults: defaults)
+    defer {
+        delegate.power.disable()
+        delegate.pet?.hide()
+        defaults.removePersistentDomain(forName: suite)
+    }
+    delegate.keepAwakeMode = .system
+    delegate.wakeDuration = .unlimited
+    delegate.idleTimer.setDuration(.unlimited, at: 0)
+    let pet = try PetController(defaults: defaults)
+    delegate.pet = pet
+    pet.onToggle = { [weak delegate] in delegate?.toggle() }
+
+    func observation(_ now: TimeInterval, busy: String = "") -> DutyObservation {
+        DutyObservation(now: now, busyAgents: busy, battery: nil, heat: .nominal,
+            assertionHeld: delegate.power.isActuallyHeld(), assertionMode: delegate.power.mode,
+            lidHeld: false, lidAvailable: true)
+    }
+
+    func check(manual: Bool, agent: Bool, awake: Bool) {
+        delegate.updateMenu()
+        precondition(pet.powerButton.state == (manual ? .on : .off))
+        precondition(pet.agentButton.state == (agent ? .on : .off))
+        precondition(delegate.toggleItem.state == pet.powerButton.state && delegate.agentWatchItem.state == pet.agentButton.state)
+        let title = manual ? L("Turn off keep-awake") : L("Turn on keep-awake")
+        precondition(delegate.toggleItem.title == title && pet.powerButton.accessibilityLabel() == title)
+        precondition(pet.view.isAwake == awake && delegate.power.isActuallyHeld() == awake)
+    }
+
+    delegate.applyDutyEffects(delegate.duty.select(.agent, mode: .system, observation: observation(0)))
+    precondition(delegate.duty.phase == .agentStandby)
+    check(manual: false, agent: true, awake: false)
+    delegate.applyDutyEffects(delegate.duty.tick(observation(1, busy: "Codex")))
+    precondition(delegate.duty.phase == .agentActive)
+    check(manual: false, agent: true, awake: true)
+    delegate.applyDutyEffects(delegate.duty.tick(observation(2)))
+    precondition(delegate.duty.phase == .grace)
+    check(manual: false, agent: true, awake: true)
+
+    let agentAssertion = delegate.power.assertion
+    pet.powerButton.performClick(nil)
+    precondition(delegate.duty.source == .manual && delegate.power.assertion == agentAssertion)
+    check(manual: true, agent: false, awake: true)
+    pet.powerButton.performClick(nil)
+    precondition(delegate.duty.source == .off)
+    check(manual: false, agent: false, awake: false)
+    print("PASS: Agent activity and grace keep the Mac awake with only Agent highlighted; manual keep-awake takes over on click")
 }

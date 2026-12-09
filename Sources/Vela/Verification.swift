@@ -371,7 +371,7 @@ func verifyVela() throws {
     print("PASS: idle threshold persistence / physical-only input filter / delayed and resettable countdown")
     let pet = try PetController(defaults: defaults)
     defer { pet.hide() }
-    pet.setEnabled(true)
+    pet.setKeepAwakeState(manual: true, holdingAssertion: true)
     pet.resize(to: 24)
     precondition(pet.view.frame.width == 64 && pet.panel.frame.width == 186)
     precondition(pet.controls.frame.minX >= 0 && pet.controls.frame.maxX <= pet.panel.contentView!.bounds.maxX)
@@ -1182,7 +1182,7 @@ func verifyVela() throws {
     precondition(delegate.pet.agentButton.image === inactiveAgentIcon &&
                  delegate.pet.agentButton.contentTintColor == .secondaryLabelColor)
     print("PASS: pet Agent button toggles automatic watch and reflects its state")
-    try delegate.power.enable()
+    delegate.toggle()
     let beforeClose = delegate.power.assertion!
     delegate.pet.view.menu!.performActionForItem(at: 3)
     precondition(!delegate.pet.panel.isVisible && delegate.power.assertion == beforeClose)

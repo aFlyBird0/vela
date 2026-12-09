@@ -39,10 +39,11 @@ final class StarRingLiveReview: NSObject, NSApplicationDelegate {
                 if let index = CommandLine.arguments.firstIndex(of:"--review-mood"),index+1<CommandLine.arguments.count {
                     controller.view.moodOverride = CommandLine.arguments[index+1]
                 }
-                controller.setEnabled(true)
+                controller.setKeepAwakeState(manual: true, holdingAssertion: true)
                 controller.onToggle = { [weak controller] in
                     guard let controller else { return }
-                    controller.setEnabled(!controller.view.isAwake)
+                    let enabled = !controller.view.isAwake
+                    controller.setKeepAwakeState(manual: enabled, holdingAssertion: enabled)
                 }
                 let picker = PalettePickerController(pet:controller)
                 reviewPalettePicker = picker
