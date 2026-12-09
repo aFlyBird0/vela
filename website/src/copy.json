@@ -1,6 +1,6 @@
 {
   "en": {
-    "title": "Vela — A native companion for your Mac",
+    "title": "Vela — Keep Computer Use running on your Mac",
     "skip": "Skip to content",
     "nav": "Main navigation",
     "features": "Features",
@@ -8,10 +8,18 @@
     "language": "Switch to Simplified Chinese",
     "light": "Switch to light appearance",
     "dark": "Switch to dark appearance",
-    "heroLabel": "A native companion for your Mac",
-    "heroFirst": "Keeping watch.",
-    "heroSecond": "Keeping you connected.",
-    "heroText": "Keep your Mac awake for long jobs, watch local coding agents, and return to your desktop from wherever you work.",
+    "heroLabel": "For Computer Use on Mac",
+    "heroFirst": "Physical screens off.",
+    "heroSecond": "Agent still working.",
+    "heroText": "Vela keeps your Mac awake after disconnecting built-in and external displays. Computer Use agents that support virtual displays can keep seeing and controlling the desktop.",
+    "storyAlt": "Four panels show a worker leaving for lunch, their physical screens going dark, an Agent checking orders on a virtual display, and the worker returning to a lock screen.",
+    "storySteps": [
+      "Start checking orders",
+      "Disconnect physical screens",
+      "Agent on a virtual display",
+      "Restore to the Lock Screen"
+    ],
+    "storyCaption": "Move the mouse when you return to restore the physical displays. You can choose to show the macOS Lock Screen first.",
     "downloadMac": "Download for Mac",
     "requirements": "macOS 26+ · Apple silicon",
     "featureHeading": "Ready when you are.",
@@ -92,7 +100,7 @@
     "petReply": "Vela says hello!"
   },
   "zh-CN": {
-    "title": "Vela — 你的 Mac 原生伴侣",
+    "title": "Vela — 断开物理屏，让 Computer Use 继续工作",
     "skip": "跳转到内容",
     "nav": "主导航",
     "features": "功能",
@@ -100,10 +108,18 @@
     "language": "切换到英文",
     "light": "切换到浅色外观",
     "dark": "切换到深色外观",
-    "heroLabel": "你的 Mac 原生伴侣",
-    "heroFirst": "守候在侧，",
-    "heroSecond": "随时相连。",
-    "heroText": "长任务运行时，让 Mac 保持唤醒。交给 Vela 留意本地编程 Agent，也让你在外随时连回桌面。",
+    "heroLabel": "适用于 Mac 上的 Computer Use",
+    "heroFirst": "物理屏断开，",
+    "heroSecond": "Agent 继续工作。",
+    "heroText": "Vela 断开内置屏和外接显示器的输出，同时让 Mac 保持唤醒。支持虚拟屏的 Computer Use Agent 可以继续截图、点击和输入。",
+    "storyAlt": "四格漫画。员工离席去午休，内置屏和外接显示器变黑，Agent 在虚拟屏上继续核对订单。员工回来用鼠标恢复屏幕，看到的是锁屏界面。",
+    "storySteps": [
+      "午休前，启动订单核对",
+      "Vela 断开物理屏",
+      "Agent 在虚拟屏工作",
+      "回来后，恢复至锁屏"
+    ],
+    "storyCaption": "回到工位后，动一下鼠标即可开始恢复物理屏。可以选择先显示 macOS 锁屏。",
     "downloadMac": "下载 Mac 版",
     "requirements": "macOS 26 或更高版本 · Apple 芯片",
     "featureHeading": "随时待命。",

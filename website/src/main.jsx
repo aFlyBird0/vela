@@ -4,6 +4,7 @@ import copy from "./copy.json";
 import fallback from "./release-fallback.json";
 import { repository, releasesApi, releasesUrl, selectDownload } from "./releases.mjs";
 import { icon } from "./icons.jsx";
+import comic from "../assets/vela-comic.avif";
 import orbit from "../assets/vela-orbit.avif";
 import "./site.css";
 
@@ -80,6 +81,18 @@ function DownloadButton() {
   </a>;
 }
 
+function Storyboard() {
+  return <figure class="storyboard">
+    <div class="comic-art">
+      <img src={comic} width="1280" height="960" alt={t("storyAlt")} fetchpriority="high" />
+      <ol class="comic-captions" role="list">
+        {[0, 1, 2, 3].map((index) => <li>{messages.pipe(map(({ storySteps }) => storySteps[index]))}</li>)}
+      </ol>
+    </div>
+    <figcaption>{t("storyCaption")}</figcaption>
+  </figure>;
+}
+
 function FeatureRow(index, glyph) {
   const item = messages.pipe(map((message) => message.demos[index]));
   return <button type="button" class="feature-row" aria-pressed={feature.pipe(map((active) => String(active === index)))} aria-controls="feature-preview" onClick={() => feature.next(index)}>
@@ -114,8 +127,8 @@ function Preview() {
 }
 
 function Companion() {
-  return <div class="hero-art">
-    <img src={orbit} width="1280" height="960" alt="" fetchpriority="high" />
+  return <div class="companion-art">
+    <img src={orbit} width="1280" height="960" alt="" loading="lazy" />
     <div class="companion-echo" aria-hidden="true"></div>
     <button type="button" class="companion" aria-label={t("petAction")} data-greeting={greeting.pipe(map(String))} onClick={greet}>
       <span class="companion-body" aria-hidden="true">
@@ -164,11 +177,16 @@ function App() {
             <small>{t("requirements")}</small>
           </div>
         </div>
-        {Companion()}
+        {Storyboard()}
       </section>
       <section class="features" id="features" aria-labelledby="features-title">
-        <p class="eyebrow">{t("features")}</p>
-        <h2 id="features-title">{t("featureHeading")}</h2>
+        <div class="feature-heading">
+          <div>
+            <p class="eyebrow">{t("features")}</p>
+            <h2 id="features-title">{t("featureHeading")}</h2>
+          </div>
+          {Companion()}
+        </div>
         <div class="feature-layout">
           <div class="feature-list" role="group" aria-label={t("demoLabel")}>
             {FeatureRow(0, "awake")}
