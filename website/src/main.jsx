@@ -37,6 +37,12 @@ const messages = locale.pipe(map((language) => copy[language]));
 const t = (key) => messages.pipe(map((message) => message[key]));
 const displayCopy = messages.pipe(map((message) => message.displayPreview));
 const displayText = (key) => displayCopy.pipe(map((message) => message[key]));
+const featureOptions = [
+  { glyph: "displayOff", activeRow: 1 },
+  { glyph: "awake", activeRow: 0 },
+  { glyph: "agent", activeRow: 0 },
+  { glyph: "remote", activeRow: 0 },
+];
 const themeLabel = combineLatest([theme, messages]).pipe(
   map(([mode, message]) => mode === "dark" ? message.light : message.dark)
 );
@@ -175,7 +181,7 @@ function FeatureRow(index, glyph) {
 
 function Preview() {
   return <figure class="feature-preview" id="feature-preview">
-    <div class="preview-window">
+    <div class="preview-window glass-surface">
       <div class="preview-bar">
         <span class="window-controls" aria-hidden="true"><i></i><i></i><i></i></span>
         <span>{demo.pipe(map(({ heading }) => heading))}</span>
@@ -185,12 +191,15 @@ function Preview() {
         {[0, 1, 2].map((index) =>
           <div class="preview-row">
             <span>{demo.pipe(map(({ rows }) => rows[index][0]))}</span>
-            <span class={index === 0 ? "preview-status is-active" : "preview-status"}>{demo.pipe(map(({ rows }) => rows[index][1]))}</span>
+            <span class="preview-status" data-active={feature.pipe(map((active) => String(featureOptions[active].activeRow === index)))}>
+              {demo.pipe(map(({ rows }) => rows[index][1]))}
+            </span>
           </div>
         )}
         <p>{demo.pipe(map(({ note }) => note))}</p>
       </div>
     </div>
+    {Companion()}
     <figcaption>{t("previewNote")}</figcaption>
   </figure>;
 }
@@ -260,18 +269,12 @@ function App() {
       </section>
       <section class="features" id="features" aria-labelledby="features-title">
         <div class="container">
-          <div class="feature-heading">
-            <div>
-              <p class="eyebrow">{t("features")}</p>
-              <h2 id="features-title">{t("featureHeading")}</h2>
-            </div>
-            {Companion()}
-          </div>
+          <h2 id="features-title" class="feature-heading">
+            <span>{t("featureHeading")}</span>{" "}<span>{t("featureHeadingTail")}</span>
+          </h2>
           <div class="feature-layout">
             <div class="feature-list" role="group" aria-label={t("demoLabel")}>
-              {FeatureRow(0, "awake")}
-              {FeatureRow(1, "agent")}
-              {FeatureRow(2, "remote")}
+              {featureOptions.map(({ glyph }, index) => FeatureRow(index, glyph))}
             </div>
             {Preview()}
           </div>
