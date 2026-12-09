@@ -42,6 +42,30 @@ final class RemoteCoreTests: XCTestCase {
         registry.revokeAll()
         XCTAssertFalse(registry.validate(third, now: 301))
     }
+
+    func testSessionUsesIndependentIdleAndAbsoluteDeadlines() throws {
+        for origin in [0.0, 300, 10_000] {
+            for idle in [3.0, 8, 20] {
+                for lifetime in [idle, idle + 1, idle * 4] {
+                    var registry = SessionRegistry(absoluteLifetime: lifetime, idleLifetime: idle)
+                    let watched = try registry.issue(now: origin)
+                    let untouched = try registry.issue(now: origin)
+                    for elapsed in stride(from: 0.5, through: lifetime, by: 0.5) {
+                        let now = origin + elapsed
+                        let context = "origin=\(origin), idle=\(idle), absolute=\(lifetime), elapsed=\(elapsed)"
+                        XCTAssertEqual(registry.validate(watched, now: now), elapsed < lifetime, context)
+                        XCTAssertEqual(registry.validate(untouched, now: now, touch: false), elapsed < idle, context)
+                    }
+                    let retained = try registry.issue(now: origin + lifetime)
+                    let revoked = try registry.issue(now: origin + lifetime)
+                    registry.revoke(revoked)
+                    XCTAssertFalse(registry.validate(revoked, now: origin + lifetime))
+                    XCTAssertTrue(registry.validate(retained, now: origin + lifetime))
+                }
+            }
+        }
+    }
+
     func testRateLimitAndGlobalBudget() {
         var limiter = LoginRateLimiter()
         XCTAssertTrue(limiter.begin(address: "a", now: 0))

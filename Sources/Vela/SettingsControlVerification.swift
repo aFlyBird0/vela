@@ -81,6 +81,7 @@ func verifySettingsControls() {
 
     let suite = "Vela.controls.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
+    verifyShortcutRows(defaults: defaults)
     let pet = try! PetController(defaults: defaults)
     defer { pet.hide(); defaults.removePersistentDomain(forName: suite) }
     pet.resize(to: 24)
@@ -103,6 +104,7 @@ func verifySettingsControls() {
 
     pet.showIfPreferred()
     precondition(pet.panel.isVisible)
+    verifyModePopoverHover(pet)
     pet.setVisibilityPreference(false)
     precondition(!pet.panel.isVisible)
     let reopened = try! PetController(defaults: UserDefaults(suiteName: suite)!)
@@ -121,18 +123,30 @@ func verifySettingsControls() {
     reopened.hide()
     print("PASS: companion visibility is restored from preferences and reset to visible")
 
-    for (elapsed, expected) in [(0.0, 5), (0.999, 5), (1.0, 4), (2.0, 3), (3.0, 2), (4.0, 1), (4.999, 1)] {
-        precondition(BlackoutCountdownFrame(elapsed: elapsed).number == expected)
+    var previousOpacity: CGFloat = 0
+    for tick in -100...600 {
+        let elapsed = Double(tick) / 100
+        let frame = BlackoutCountdownFrame(elapsed: elapsed)
+        let expected = tick < 500 ? 5 - max(0, tick) / 100 : nil
+        precondition(frame.number == expected, "countdown tick \(tick)")
+        precondition((previousOpacity...1).contains(frame.backgroundOpacity), "countdown opacity at tick \(tick)")
+        precondition(tick <= 0 || tick >= 500 || frame.backgroundOpacity < 1, "early black cover at tick \(tick)")
+        previousOpacity = frame.backgroundOpacity
     }
-    precondition(BlackoutCountdownFrame(elapsed: 5).number == nil)
-    let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 53, keyDown: true)!
-    event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
-    precondition(BlackoutCountdown.isCancelInput(event))
-    event.setIntegerValueField(.keyboardEventKeycode, value: 0)
-    precondition(!BlackoutCountdown.isCancelInput(event))
-    event.setIntegerValueField(.keyboardEventKeycode, value: 53)
-    event.setIntegerValueField(.eventSourceUnixProcessID, value: 123)
-    precondition(!BlackoutCountdown.isCancelInput(event))
+    for key: CGKeyCode in 0..<128 {
+        for isDown in [false, true] {
+            for pid: Int64 in [0, 123] {
+                for marker: Int64 in [0, 0x41575045545243] {
+                    let source = CGEventSource(stateID: .privateState)!
+                    source.userData = marker
+                    let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)!
+                    event.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
+                    precondition(BlackoutCountdown.isCancelInput(event) == (key == 53 && isDown && pid == 0 && marker == 0),
+                                 "countdown input key=\(key) down=\(isDown) pid=\(pid) marker=\(marker)")
+                }
+            }
+        }
+    }
     let countdown = BlackoutCountdownView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
     countdown.elapsed = 2.3
     let image = countdown.bitmapImageRepForCachingDisplay(in: countdown.bounds)!
@@ -170,6 +184,29 @@ func verifySettingsControls() {
     let afterDisconnect = BlackoutCountdown.transitionCoverFrame(
         [NSRect(x: 2056, y: -260, width: 1920, height: 1080)], retaining: beforeMirror)
     precondition(afterDisconnect.contains(beforeMirror) && afterDisconnect.minY == -260)
+    for width in [640, 1024, 2056] {
+        for offset in [-1200, -320, 0, 400] {
+            let screens = [NSRect(x: -width, y: offset, width: width, height: 900),
+                           NSRect(x: 0, y: 0, width: 1600, height: 900),
+                           NSRect(x: 1600, y: -offset, width: width, height: 900)]
+            let panels = screens.map { BlackoutCountdown.makeCountdownPanel(frame: $0) }
+            defer { panels.forEach { $0.close() } }
+            precondition(panels.map(\.frame) == screens, "countdown panels overlapped for \(screens)")
+            precondition(panels.allSatisfy { $0.ignoresMouseEvents && !$0.canBecomeKey })
+
+            let old = BlackoutCountdown.transitionCoverFrame(screens)
+            let relocated = screens.map { $0.offsetBy(dx: CGFloat(-width), dy: CGFloat(offset)) }
+            let retained = BlackoutCountdown.transitionCoverFrame(relocated, retaining: old)
+            precondition(retained.contains(old) && relocated.allSatisfy { retained.contains($0) })
+            precondition(retained == BlackoutCountdown.transitionCoverFrame(Array(relocated.reversed()), retaining: old))
+            let padded = BlackoutCountdown.displayInsertionCoverFrame(
+                desktop: retained, physical: old, displaySize: NSSize(width: width, height: 1600), primaryTop: 900)
+            for direction in [-1, 1] {
+                precondition(screens.allSatisfy { padded.contains($0.offsetBy(dx: CGFloat(direction * width), dy: 0)) })
+            }
+            precondition(padded.contains(retained) && padded.minY <= -700)
+        }
+    }
     print("PASS: the blackout transition cover spans virtual-display insertion and mirroring")
 
     let privacyPanel = BlackoutPrivacyScreen.Panel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
@@ -182,13 +219,89 @@ func verifySettingsControls() {
     let returnKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
         windowNumber: privacyPanel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
         isARepeat: false, keyCode: 36)!
-    let actionsBeforePrivacy = probe.actions
-    privacyPanel.setUnlockReady(false)
-    precondition(!privacyPanel.performKeyEquivalent(with: returnKey) && probe.actions == actionsBeforePrivacy)
-    privacyPanel.setUnlockReady(true)
-    precondition(privacyPanel.defaultButtonCell === unlock.cell && privacyPanel.firstResponder === unlock)
-    precondition(privacyPanel.performKeyEquivalent(with: returnKey) && probe.actions == actionsBeforePrivacy + 1)
-    privacyPanel.setUnlockReady(false)
-    precondition(!privacyPanel.performKeyEquivalent(with: returnKey) && probe.actions == actionsBeforePrivacy + 1)
+    for mask in 0..<8 {
+        for step in 0..<3 {
+            let ready = mask & (1 << step) != 0
+            privacyPanel.setUnlockReady(ready)
+            precondition((privacyPanel.defaultButtonCell === unlock.cell) == ready)
+            if ready { precondition(privacyPanel.firstResponder === unlock) }
+            let before = probe.actions
+            precondition(privacyPanel.performKeyEquivalent(with: returnKey) == ready)
+            precondition(probe.actions == before + (ready ? 1 : 0))
+        }
+    }
     print("PASS: Return activates the focused privacy-screen default button only while it is ready")
+}
+
+@MainActor
+private func verifyModePopoverHover(_ pet: PetController) {
+    pet.container.stopMonitoring()
+    pet.modePopover.animates = false
+    defer {
+        pet.container.setControlsVisible(false)
+        pet.container.startMonitoring()
+        pet.modePopover.animates = true
+        pet.onModeSelect = nil
+    }
+
+    let popoverView = pet.modePopover.contentViewController!.view as! NSGlassEffectView
+    let options = popoverView.contentView!.subviews.compactMap { $0 as? NSButton }
+    precondition(options.count == KeepAwakeMode.allCases.count)
+    let outside = NSPoint(x: -10_000, y: -10_000)
+    var selected: KeepAwakeMode?
+    pet.onModeSelect = { selected = $0 }
+    for option in options {
+        pet.container.setControlsVisible(true)
+        pet.modeButton.performClick(nil)
+        precondition(pet.modePopover.isShown)
+
+        let popoverWindow = popoverView.window!
+        let optionPoints = [option.bounds.midX, option.bounds.minX + 20, option.bounds.maxX - 20].map { x in
+            let local = NSPoint(x: x, y: option.bounds.midY)
+            let screen = popoverWindow.convertPoint(toScreen: option.convert(local, to: nil))
+            return pet.container.convert(pet.panel.convertPoint(fromScreen: screen), from: nil)
+        }
+        let point = optionPoints.first { !pet.container.bounds.contains($0) }!
+        // Cross the window boundary, then remain over an option past the dismissal delay.
+        pet.container.refreshHover(point: outside, now: 0, visible: true)
+        pet.container.refreshHover(point: point, now: 0.1, visible: true)
+        pet.container.refreshHover(point: point, now: 1, visible: true)
+        precondition(pet.container.controlsVisible && pet.modePopover.isShown)
+        option.performClick(nil)
+        precondition(selected?.rawValue == pet.modeMenu.items[option.tag].representedObject as? String)
+        precondition(!pet.modePopover.isShown)
+    }
+
+    pet.container.setControlsVisible(true)
+    pet.modeButton.performClick(nil)
+    precondition(pet.modePopover.isShown)
+    pet.container.refreshHover(point: outside, now: 2, visible: true)
+    precondition(pet.modePopover.isShown)
+    pet.container.refreshHover(point: outside, now: 3, visible: true)
+    precondition(!pet.container.controlsVisible && !pet.modePopover.isShown)
+    print("PASS: hovering the keep-awake mode popover preserves its options and leaving both views dismisses it")
+}
+
+@MainActor
+private func verifyShortcutRows(defaults: UserDefaults) {
+    let actions = ShortcutAction.allCases
+    defer { defaults.removeObject(forKey: HotKey.preferenceKey) }
+    for mask in 0..<(1 << actions.count) {
+        var saved: [String: Shortcut] = [:]
+        for (index, action) in actions.enumerated() where mask & (1 << index) != 0 {
+            saved[action.rawValue] = Shortcut(keyCode: UInt32(index), modifiers: Shortcut.initial.modifiers, keyLabel: "Key \(index)")
+        }
+        defaults.set(try! JSONEncoder().encode(saved), forKey: HotKey.preferenceKey)
+        let settings = ShortcutSettingsController(hotKey: HotKey(defaults: defaults))
+        for action in actions {
+            let record = settings.recordButtons[action]!
+            let clear = settings.clearButtons[action]!
+            let shortcut = saved[action.rawValue]
+            precondition(record.title == (shortcut?.display ?? L("Set shortcut…")), "shortcut \(action), mask \(mask)")
+            precondition(clear.title.isEmpty && clear.image != nil && clear.imagePosition == .imageOnly)
+            precondition(clear.isHidden == (shortcut == nil) && clear.isEnabled == (shortcut != nil),
+                         "clear action \(action), mask \(mask)")
+        }
+    }
+    print("PASS: shortcut rows keep text and clear glyph separate for every binding combination")
 }

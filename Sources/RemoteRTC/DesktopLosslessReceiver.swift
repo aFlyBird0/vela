@@ -34,12 +34,16 @@ public final class DesktopLosslessReceiver {
         a.epoch == b.epoch && a.version == b.version && a.width == b.width && a.height == b.height
     }
     private func select() {
-        let next = frame.flatMap { markers[$0.0] }
-        if let current, next.map({ sameScene(current, $0) }) != true { tiles.removeAll(); parts.removeAll() }
-        current = next
-        guard let frame, let next, frame.1 == next.width, frame.2 == next.height else {
-            current = nil; onChange?([], 0, 0); return
+        let next = frame.flatMap { timestamp, width, height -> DesktopFrameMarker? in
+            guard let marker = markers[timestamp], marker.width == width, marker.height == height else { return nil }
+            return marker
         }
+        if let current, next.map({ sameScene(current, $0) }) != true {
+            tiles.removeAll()
+            parts.removeAll()
+        }
+        current = next
+        guard let next else { onChange?([], 0, 0); return }
         onChange?(Array(tiles.values), next.width, next.height)
     }
     public func receive(_ data: Data) {

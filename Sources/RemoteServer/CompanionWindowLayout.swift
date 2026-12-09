@@ -296,15 +296,17 @@ public struct CompanionWindowLayout: @unchecked Sendable {
                     outcome.reason = "minimized"
                 } else if record.presentation == .tiled || presentation == .tiled {
                     outcome.reason = "split-view"
-                } else if full && actual != target {
-                    if presentation != .fullscreen { outcome.reason = "unidentified-fullscreen-space" }
-                    else if !outcome.attemptedFullscreen {
+                } else if full {
+                    switch Self.fullscreenPlacement(actual: actual, target: target, presentation: presentation,
+                                                    attempted: outcome.attemptedFullscreen) {
+                    case .move:
                         outcome.attemptedFullscreen = true
                         Self.placeFullscreen(window, target: target, bounds: bounds, active: active,
                                              outcome: &outcome, mayMove: mayMove)
+                    case .alreadyPlaced: outcome.reason = "fullscreen-on-target"
+                    case .unknownSpace: outcome.reason = "unidentified-fullscreen-space"
+                    case .alreadyAttempted: break
                     }
-                } else if full {
-                    if !outcome.attemptedFullscreen { outcome.reason = "fullscreen-on-target" }
                 } else if outcome.attemptedFullscreen {
                     outcomes[number] = outcome
                     continue
@@ -597,6 +599,15 @@ public struct CompanionWindowLayout: @unchecked Sendable {
             Thread.sleep(forTimeInterval: 0.06)
         }
         return false
+    }
+
+    enum FullscreenPlacement { case move, alreadyPlaced, unknownSpace, alreadyAttempted }
+
+    static func fullscreenPlacement(actual: CGDirectDisplayID?, target: CGDirectDisplayID,
+                                    presentation: CompanionWindowSpaces.Presentation, attempted: Bool) -> FullscreenPlacement {
+        if actual == target { return attempted ? .alreadyAttempted : .alreadyPlaced }
+        guard presentation == .fullscreen else { return .unknownSpace }
+        return attempted ? .alreadyAttempted : .move
     }
 
     private static func placeFullscreen(_ window: Window, target: CGDirectDisplayID, bounds: CGRect,

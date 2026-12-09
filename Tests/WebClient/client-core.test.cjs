@@ -57,3 +57,80 @@ test('Received bitrate uses byte deltas and resets safely after reconnect',()=>{
  assert.equal(core.bitrate({timestamp:1000,bytesReceived:100000},{timestamp:2000,bytesReceived:1100000}),8);
  assert.equal(core.bitrate({timestamp:2000,bytesReceived:1100000},{timestamp:3000,bytesReceived:10}),null);
 });
+
+// The boundary values exercise both sides of each rule and their intersections.
+test('virtual display limits agree with the logical-size contract across adjacent dimensions', () => {
+  const boundary = [480, 640, 960, 1080, 1280, 1920, 2160, 3840];
+  const sizes = boundary.flatMap(size => [-2, -1, 0, 1, 2].map(delta => size + delta));
+  for (const width of sizes) for (const height of sizes) for (const hiDPI of [false, true]) {
+    const logicalShort = Math.min(width, height) / 2;
+    const logicalLong = Math.max(width, height) / 2;
+    const backingEligible = width >= 640 && height >= 480 && Math.max(width, height) <= 3840 &&
+      width * height <= 8_294_400 && width % 2 === 0 && height % 2 === 0;
+    assert.equal(core.validVirtualDisplay({width, height, hiDPI}),
+      backingEligible && (!hiDPI || logicalShort >= 480 && logicalLong >= 640), `${width}x${height}, HiDPI=${hiDPI}`);
+  }
+});
+
+test('four-finger gestures ignore finger order and origin, and require every finger to participate', () => {
+  const cases = [[-1, 0, 'next'], [1, 0, 'previous'], [0, -1, 'overview'], [0, 1, 'windows']];
+  const reverse = contacts => new Map([...contacts].reverse());
+  for (const [dx, dy, expected] of cases) for (const shift of [-1000, 0, 720]) for (const distance of [60, 61, 90, 160]) {
+    const origin = new Map([4, 9, 18, 40].map((id, i) => [id, {x: shift + i * 17, y: -shift + i * 12}]));
+    const current = new Map([...origin].map(([id, p], i) => [id, {
+      x: p.x + dx * distance + dy * (i - 2), y: p.y + dy * distance + dx * (i - 2)
+    }]));
+    const context = `${expected}, distance ${distance}, origin ${shift}`;
+    assert.equal(core.fourFingerAction(origin, reverse(current), true), expected, context);
+    assert.equal(core.fourFingerAction(reverse(origin), current), dy === 1 ? null : expected, context);
+    for (const [id, resting] of origin) {
+      const partial = new Map(current).set(id, resting);
+      assert.equal(core.fourFingerAction(origin, partial, true), null, `${context}, stationary contact ${id}`);
+      partial.delete(id);
+      partial.set(99, current.get(id));
+      assert.equal(core.fourFingerAction(origin, partial, true), null, `${context}, changed contact ${id}`);
+    }
+  }
+});
+
+test('fit and retina zoom preserve aspect ratio and pointer coordinates across orientations', () => {
+  const close = (a, b, label) => assert.ok(Math.abs(a - b) < 1e-8, `${label}: ${a} != ${b}`);
+  for (const [width, height] of [[1920, 1080], [2160, 3840], [5120, 1440], [2056, 1329]]) {
+    for (const [availableWidth, availableHeight] of [[320, 568], [844, 390], [1000, 1000], [1440, 920]]) {
+      for (const dpr of [1, 1.25, 2, 3]) for (const zoom of ['fit', '1', '2', '4']) {
+        const context = `${width}x${height}, ${availableWidth}x${availableHeight}, DPR ${dpr}, zoom ${zoom}`;
+        const size = core.surfaceSize(width, height, availableWidth, availableHeight, zoom, dpr);
+        close(size.width / size.height, width / height, context);
+        if (zoom === 'fit') {
+          assert.ok(size.width <= availableWidth + 1e-8 && size.height <= availableHeight + 1e-8, context);
+          close(Math.min(availableWidth - size.width, availableHeight - size.height), 0, context);
+        } else {
+          close(size.width * dpr, width * Number(zoom), context);
+          assert.deepEqual(core.viewportFeedback(availableWidth, availableHeight, dpr, zoom), {}, context);
+        }
+        const rect = {left: -125, top: 67, ...size};
+        for (const [x, y] of [[0, 0], [0.25, 0.75], [0.5, 0.5]]) {
+          const point = core.point(rect, rect.left + x * rect.width, rect.top + y * rect.height);
+          close(point.x, x, context);
+          close(point.y, y, context);
+        }
+        assert.equal(core.point(rect, rect.left - 1, rect.top), null, context);
+        assert.deepEqual(core.point(rect, rect.left - 1, rect.top + rect.height + 1, true), {x: 0, y: 1}, context);
+      }
+    }
+  }
+});
+
+test('H264 level negotiation is selective and idempotent at each boundary', () => {
+  for (const profile of ['42e0', '640c', '4d00']) for (const level of [0x1f, 0x33, 0x34, 0x35]) {
+    for (const mode of [0, 1]) for (const codec of ['H264', 'VP9']) {
+      const fmtp = `a=fmtp:98 packetization-mode=${mode};profile-level-id=${profile}`;
+      const sdp = `m=audio 9 RTP/AVP 98\r\n${fmtp}1f\r\nm=video 9 RTP/AVP 98\r\na=rtpmap:98 ${codec}/90000\r\n${fmtp}${level.toString(16)}\r\n`;
+      const expected = codec === 'H264' && mode === 1 && profile !== '4d00' && level < 52 ?
+        sdp.replace(new RegExp(`${level.toString(16)}\\r\\n$`), '34\r\n') : sdp;
+      const actual = core.upgradeH264SDP(sdp, ['42e0', '640c']);
+      assert.equal(actual, expected, `${profile}, level ${level}, mode ${mode}, codec ${codec}`);
+      assert.equal(core.upgradeH264SDP(actual, ['42e0', '640c']), actual);
+    }
+  }
+});

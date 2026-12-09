@@ -4,16 +4,64 @@ import IOKit.pwr_mgt
 import LidServiceShared
 
 func verifyDutyEngine() {
-    precondition(LidPmsetOutput.sleepDisabled("System-wide power settings:\n SleepDisabled 1\n") == true)
-    precondition(LidPmsetOutput.sleepDisabled("System-wide power settings:\n SleepDisabled 0\n") == false)
-    precondition(LidPmsetOutput.sleepDisabled("System-wide power settings:\n sleep 1\n") == false)
-    precondition(LidPmsetOutput.sleepDisabled("invalid") == nil)
+    for separator in [" ", "   ", "\t"] {
+        for newline in ["\n", "\r\n"] {
+            for (setting, expected) in [("0", false as Bool?), ("1", true), ("unknown", nil)] {
+                let row = [separator + "SleepDisabled", setting].joined(separator: separator)
+                let other = " standby 1"
+                for fields in [[row, other], [other, row], [other]] {
+                    let output = (["System-wide power settings:"] + fields).joined(separator: newline)
+                    precondition(LidPmsetOutput.sleepDisabled(output) == (fields.contains(row) ? expected : false))
+                    precondition(LidPmsetOutput.sleepDisabled(fields.joined(separator: newline)) == nil)
+                }
+            }
+        }
+    }
     func observation(_ seconds: TimeInterval, busy: String = "", battery: DutyBattery? = nil,
                      heat: DutyHeat = .nominal, held: Bool = false, mode: KeepAwakeMode? = nil,
                      lid: Bool = false, lidReady: Bool = true) -> DutyObservation {
         DutyObservation(now: 1_000 + seconds, busyAgents: busy,
                         battery: battery, heat: heat, assertionHeld: held,
                         assertionMode: mode, lidHeld: lid, lidAvailable: lidReady)
+    }
+
+    for source: DutySource in [.manual, .agent] {
+        for mode: KeepAwakeMode in [.display, .system, .lid] {
+            for floor in [5, 20, 50, 80] {
+                for delta in [-1, 0, 1] {
+                    for heat: DutyHeat in [.nominal, .fair, .serious, .critical] {
+                        var policy = DutyEngine()
+                        policy.batteryFloor = floor
+                        let battery = DutyBattery(percent: floor + delta, onBattery: true)
+                        let effects = policy.select(source, mode: mode, observation: observation(
+                            0, busy: "Codex", battery: battery, heat: heat, held: true, mode: mode, lid: mode == .lid))
+                        let context = "\(source), \(mode), floor \(floor), delta \(delta), \(heat)"
+                        if delta <= 0 || heat == .critical {
+                            precondition(effects.first == .release, context)
+                            precondition(effects.contains(.restoreLid) == (mode == .lid), context)
+                            precondition(!effects.contains(.enableLid) && !effects.contains(.acquire(mode)), context)
+                            precondition(policy.phase == (delta <= 0 ? .lowBatteryStopped : .thermalPaused), context)
+                        } else {
+                            precondition(policy.phase.holdsAssertion && !effects.contains(.release), context)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for grace in [1.0, 10, 60, 300, 600] {
+        for mode: KeepAwakeMode in [.display, .system, .lid] {
+            var policy = DutyEngine()
+            policy.graceSeconds = grace
+            let lid = mode == .lid
+            _ = policy.select(.agent, mode: mode, observation: observation(0, busy: "Codex", held: true, mode: mode, lid: lid))
+            precondition(policy.tick(observation(1, held: true, mode: mode, lid: lid)).isEmpty)
+            precondition(policy.tick(observation(1 + grace - 0.01, held: true, mode: mode, lid: lid)).isEmpty)
+            let stopped = policy.tick(observation(1 + grace, held: true, mode: mode, lid: lid))
+            precondition(stopped == (lid ? [.release, .restoreLid] : [.release]) && policy.phase == .agentStandby,
+                         "\(mode) grace \(grace)")
+        }
     }
 
     var engine = DutyEngine()

@@ -59,3 +59,51 @@ test('HEVC preference requires verified hardware-efficient WebRTC decode and com
  for(const verification of [undefined,{supported:false,powerEfficient:true},{supported:true,powerEfficient:false},{supported:true}])assert.deepEqual(core.verifiedHEVCCodecs([main],verification),[]);
  assert.deepEqual(core.verifiedHEVCCodecs([{...main,sdpFmtpLine:'profile-id=1;tx-mode=MRST'}],{supported:true,powerEfficient:true}),[]);
 });
+
+function permutations(items) {
+  if (!items.length) return [[]];
+  return items.flatMap((item, i) => permutations(items.filter((_, j) => i !== j)).map(rest => [item, ...rest]));
+}
+
+test('matching frames refine once for every marker order and chunk permutation', async () => {
+  const bytes = png();
+  for (const count of [1, 2, 3, 4]) for (const order of permutations(Array.from({length: count}, (_, i) => i))) {
+    for (const presentFirst of [false, true]) {
+      const f = fixture();
+      if (presentFirst) f.receiver.present(100, 1920, 1080);
+      await f.receiver.receive(marker);
+      if (!presentFirst) f.receiver.present(100, 1920, 1080);
+      for (const [index, part] of order.entries()) {
+        const data = bytes.subarray(part * 24 / count, (part + 1) * 24 / count).toString('base64');
+        await f.receiver.receive(packet({part, count, data}));
+        assert.equal(f.drawn.length, Number(index === count - 1), `parts ${order}, presentFirst=${presentFirst}`);
+      }
+    }
+  }
+});
+
+test('pending tile decode cannot draw after any frame-identity invalidation', async () => {
+  const invalidations = {
+    disconnect: f => f.receiver.reset(),
+    differentTimestamp: f => f.receiver.present(101, 1920, 1080),
+    differentDimensions: f => f.receiver.present(100, 1280, 720),
+    newerVersion: async f => {
+      await f.receiver.receive({...marker, version: 2, rtpTimestamp: 101});
+      f.receiver.present(101, 1920, 1080);
+    }
+  };
+  for (const [transition, invalidate] of Object.entries(invalidations)) {
+    let finish;
+    const f = fixture(() => new Promise(resolve => { finish = resolve; }));
+    f.receiver.present(100, 1920, 1080);
+    await f.receiver.receive(marker);
+    const pending = f.receiver.receive(packet());
+    assert.equal(typeof finish, 'function', transition);
+    await invalidate(f);
+    let closed = 0;
+    finish({width: 2, height: 2, close: () => { closed++; }});
+    await pending;
+    assert.equal(f.drawn.length, 0, transition);
+    assert.equal(closed, 1, transition);
+  }
+});

@@ -28,13 +28,20 @@ struct CompanionWindowSpaces {
     private var displays: [UInt64: CGDirectDisplayID] = [:]
     private(set) var presentations: [CGWindowID: Presentation] = [:]
     init(ids: [CGDirectDisplayID]) {
-        guard let api = Self.api, let entries = api.displays(api.connection())?.takeRetainedValue() as? [[String: Any]] else { return }
+        guard let api = Self.api, let entries = api.displays(api.connection())?.takeRetainedValue() as? [[String: Any]] else {
+            self.init(entries: [], byUUID: [:])
+            return
+        }
         var byUUID: [String: CGDirectDisplayID] = [:]
         for id in ids {
             if let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
                 byUUID[CFUUIDCreateString(nil, uuid) as String] = id
             }
         }
+        self.init(entries: entries, byUUID: byUUID)
+    }
+
+    init(entries: [[String: Any]], byUUID: [String: CGDirectDisplayID]) {
         for entry in entries {
             guard let spaces = entry["Spaces"] as? [[String: Any]] else { continue }
             for space in spaces {
@@ -55,6 +62,10 @@ struct CompanionWindowSpaces {
     func membership(_ number: CGWindowID) -> (hasSpace: Bool, display: CGDirectDisplayID?)? {
         guard let api = Self.api, let spaces = api.membership(api.connection(), 7, [number] as CFArray)?
             .takeRetainedValue() as? [UInt64] else { return nil }
+        return membership(in: spaces)
+    }
+
+    func membership(in spaces: [UInt64]) -> (hasSpace: Bool, display: CGDirectDisplayID?) {
         let mapped = Set(spaces.compactMap { displays[$0] })
         return (!spaces.isEmpty, mapped.count == 1 ? mapped.first : nil)
     }

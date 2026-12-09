@@ -73,8 +73,6 @@ apply_bundle_version "$app_dir/Contents/Info.plist"
 cp -R "$binary_dir/Vela_VelaLocalization.bundle" "$app_dir/Contents/Resources/"
 if [[ "$product" == "Vela" ]]; then
     cp -R "$binary_dir/Vela_Vela.bundle" "$app_dir/Contents/Resources/"
-    cp Resources/ThirdPartyNotices.txt "$app_dir/Contents/Resources/"
-    cp -R Resources/RemoteLicenses "$app_dir/Contents/Resources/"
     "$binary_dir/Vela" --generate-iconset "$PWD/.build/Vela.iconset"
     iconutil --convert icns "$PWD/.build/Vela.iconset" --output "$app_dir/Contents/Resources/Vela.icns"
     rtc_framework="$PWD/.build/artifacts/webrtc/WebRTC/WebRTC.xcframework/macos-x86_64_arm64/WebRTC.framework"

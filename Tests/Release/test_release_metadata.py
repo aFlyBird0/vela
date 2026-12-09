@@ -1,4 +1,5 @@
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -12,13 +13,31 @@ spec.loader.exec_module(release)
 
 
 class ReleaseMetadataTests(unittest.TestCase):
+    def test_every_generated_version_preserves_bundle_and_publish_metadata(self):
+        for components in itertools.product((0, 1, 9, 10, 999), repeat=3):
+            version = ".".join(map(str, components))
+            for suffix, publish in itertools.product(("", "-rc.1", "-beta-2"), (True, False)):
+                tag = f"v{version}{suffix}"
+                build = str(1 + sum(components))
+                with self.subTest(tag=tag, publish=publish):
+                    self.assertEqual(release.metadata(tag, build, publish), {
+                        "tag": tag, "version": version, "build": build,
+                        "publish": "true" if publish else "false", "prerelease": "true" if suffix else "false",
+                    })
+            for position in range(3):
+                invalid = list(map(str, components))
+                invalid[position] = "0" + invalid[position]
+                with self.subTest(components=invalid), self.assertRaises(ValueError):
+                    release.metadata("v" + ".".join(invalid), "1", True)
+
     def test_partial_signing_configuration_fails_before_packaging(self):
         script = Path(__file__).resolve().parents[2] / "scripts/package-ci.sh"
         keys = ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_SIGNING_IDENTITY"]
-        for configured in keys:
+        subsets = itertools.chain(itertools.combinations(keys, 1), itertools.combinations(keys, 2))
+        for configured in subsets:
             environment = {key: value for key, value in os.environ.items() if key not in keys}
             environment.update(VELA_VERSION="1.2.3", VELA_BUILD_NUMBER="12")
-            environment[configured] = "fixture"
+            environment.update(dict.fromkeys(configured, "fixture"))
             result = subprocess.run(["zsh", str(script)], env=environment, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("All three signing secrets", result.stderr)

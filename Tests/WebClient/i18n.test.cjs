@@ -25,6 +25,21 @@ test('formatted messages localize in either direction without interpreting argum
  await api.setLanguage('zh-Hans');assert.ok(api.t('Display {0}','Connect').endsWith('Connect'));const translated=api.t('Display {0}',42);
  assert.equal(api.t('Display 42'),translated);await api.setLanguage('en');assert.equal(api.t(translated),'Display 42');
 });
+test('every catalog template substitutes opaque arguments once in either language', async () => {
+ const {api}=client();
+ const slots=/\{(\d+)\}/g;
+ const templates=Object.keys(catalog).filter(key=>/\{\d+\}/.test(key));
+ assert.ok(templates.length>0);
+ for(const language of ['en','zh-Hans']){
+  await api.setLanguage(language);
+  for(const key of templates){
+   const indices=[...key.matchAll(slots)].map(match=>Number(match[1]));
+   const args=Array.from({length:Math.max(...indices)+1},(_,i)=>`⟦${i}: {${i+1}} \u6d4b\u8bd5 $&⟧`);
+   const expected=(language==='en'?key:catalog[key]).replace(slots,(_,index)=>args[Number(index)]);
+   assert.equal(api.t(key,...args),expected,`${language} ${key}`);
+  }
+ }
+});
 test('web and native catalogs match, with the same placeholders and English keys',()=>{
  const native=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../Sources/VelaLocalization/Resources/zh-Hans.json'),'utf8'));
  assert.deepEqual(catalog,native);

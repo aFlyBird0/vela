@@ -7,7 +7,7 @@ final class DurationProgressBar: NSControl {
     var onChange: ((WakeDuration) -> Void)?
 
     // More room for short sessions; the last stop represents an unlimited session.
-    private let stops: [(position: Double, minutes: Int)] = [
+    private let stops: [(position: Double, value: Double)] = [
         (0, 1), (0.10, 15), (0.19, 30), (0.29, 60),
         (0.36, 120), (0.43, 240), (0.54, 720), (0.73, 1440), (0.92, 10080)
     ]
@@ -43,24 +43,14 @@ final class DurationProgressBar: NSControl {
 
     func position(for duration: WakeDuration) -> Double {
         guard case .minutes(let minutes) = duration else { return 1 }
-        if minutes >= 10080 { return 0.92 }
-        for index in 1..<stops.count where minutes <= stops[index].minutes {
-            let previous = stops[index - 1], next = stops[index]
-            let fraction = Double(minutes - previous.minutes) / Double(next.minutes - previous.minutes)
-            return previous.position + fraction * (next.position - previous.position)
-        }
-        return 0
+        if minutes <= 1 { return 0 }
+        return SettingsSlider.interpolate(Double(minutes), through: stops.map { ($0.value, $0.position) })
     }
 
     func duration(at position: Double) -> WakeDuration {
         if position >= 0.96 { return .unlimited }
-        let position = min(0.92, max(0, position))
-        for index in 1..<stops.count where position <= stops[index].position {
-            let previous = stops[index - 1], next = stops[index]
-            let fraction = (position - previous.position) / (next.position - previous.position)
-            return .minutes(max(1, Int((Double(previous.minutes) + fraction * Double(next.minutes - previous.minutes)).rounded())))
-        }
-        return .minutes(10080)
+        let clamped = min(0.92, max(0, position))
+        return .minutes(max(1, Int(SettingsSlider.interpolate(clamped, through: stops).rounded())))
     }
 
     override func keyDown(with event: NSEvent) {

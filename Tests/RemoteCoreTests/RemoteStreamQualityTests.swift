@@ -2,6 +2,44 @@ import XCTest
 @testable import RemoteCore
 
 final class RemoteStreamQualityTests: XCTestCase {
+    func testSustainedPressureAndRecoveryRespectQualityAndCadenceBounds() {
+        let healthy = DesktopStreamSample(roundTripSeconds: 0.02, availableBitrate: 100_000_000)
+        let pressures = [DesktopStreamSample(lossRatio: 0.08), .init(encodeMilliseconds: 100),
+                         .init(decodeMilliseconds: 100), .init(droppedFrameRatio: 0.2)]
+        for preference: RemoteStreamPreference in [.automatic, .motion, .text] {
+            for pressure in pressures {
+                for (width, height) in [(3840, 2160), (2160, 3840), (5120, 1440)] {
+                    var controller = DesktopQualityController()
+                    controller.setPreference(preference)
+                    var last = 0
+                    var lastChange = 0
+                    for tick in 0...64 {
+                        let result = controller.update(now: Double(tick), sample: tick < 24 ? pressure : healthy,
+                            moving: true, baseWidth: width, baseHeight: height, baseFPS: 30, maximumBitrate: 48_000_000,
+                            viewportWidth: 1000, viewportHeight: 800, refining: true)
+                        let context = "\(preference), \(width)x\(height), \(pressure), tick \(tick)"
+                        XCTAssertTrue((0...4).contains(result.tier), context)
+                        XCTAssertTrue((1...30).contains(result.fps), context)
+                        XCTAssertTrue(result.width.isMultiple(of: 2) && result.height.isMultiple(of: 2), context)
+                        XCTAssertLessThanOrEqual(result.width, width, context)
+                        XCTAssertLessThanOrEqual(result.height, height, context)
+                        XCTAssertLessThanOrEqual(abs(Double(result.width) * Double(height) / Double(width) - Double(result.height)),
+                                                 2 * max(1, Double(height) / Double(width)), context)
+                        XCTAssertEqual(result.refinement, tick >= 24 && result.tier == 0, context)
+                        if result.tier != last {
+                            XCTAssertEqual(result.tier - last, tick < 24 ? 1 : -1, context)
+                            XCTAssertGreaterThanOrEqual(tick - lastChange, tick < 24 ? (last == 0 ? 2 : 3) : 6, context)
+                            lastChange = tick
+                        }
+                        if tick == 23 { XCTAssertEqual(result.tier, 4, context) }
+                        last = result.tier
+                    }
+                    XCTAssertEqual(last, 0)
+                }
+            }
+        }
+    }
+
     private func decision(_ controller: inout DesktopQualityController, _ time: Double,
                           sample: DesktopStreamSample = .init(), moving: Bool = true,
                           viewport: (Int, Int)? = nil) -> DesktopStreamDecision {

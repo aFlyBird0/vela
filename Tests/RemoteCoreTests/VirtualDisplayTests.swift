@@ -2,6 +2,24 @@ import XCTest
 @testable import RemoteCore
 
 final class VirtualDisplayTests: XCTestCase {
+    func testVirtualDisplayBoundsAgreeWithLogicalSizeContract() throws {
+        let edges = [480, 640, 960, 1080, 1280, 1920, 2160, 3840].flatMap { edge in
+            (-2...2).map { edge + $0 }
+        }
+        for width in edges {
+            for height in edges {
+                for hiDPI in [false, true] {
+                    let configuration = VirtualDisplayConfiguration(width: width, height: height, hiDPI: hiDPI)
+                    let physical = width >= 640 && height >= 480 && max(width, height) <= 3840 &&
+                        width * height <= 8_294_400 && width.isMultiple(of: 2) && height.isMultiple(of: 2)
+                    let logical = min(width, height) >= 960 && max(width, height) >= 1280
+                    XCTAssertEqual((try? configuration.validate()) != nil, physical && (!hiDPI || logical),
+                                   "\(width)x\(height) HiDPI=\(hiDPI)")
+                }
+            }
+        }
+    }
+
     func testPixelDimensionsAndHiDPIPointsAreSeparate() throws {
         let retina = VirtualDisplayConfiguration(width: 3840, height: 2160, hiDPI: true)
         try retina.validate()

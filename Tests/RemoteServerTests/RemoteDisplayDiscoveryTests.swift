@@ -58,4 +58,26 @@ final class RemoteDisplayDiscoveryTests: XCTestCase {
             XCTFail("An empty topology must not become a successful connection")
         } catch { XCTAssertEqual(waits, 12) }
     }
+
+    @MainActor
+    func testDiscoveryStopsAtFirstReadyCanceledOrExhaustedPoll() async {
+        let displays = [RemoteDisplay(id: 7, name: "fixture", width: 1920, height: 1080)]
+        // Poll zero is the initial read. Poll thirteen is beyond the retry budget.
+        for ready in 0...13 {
+            for canceled in 0...13 {
+                let context = "ready=\(ready), canceled=\(canceled)"
+                var poll = 0, preparations = 0
+                var readPolls: [Int] = []
+                let result = try? await RemoteDisplayDiscovery.discover(
+                    read: { readPolls.append(poll); return poll >= ready ? displays : [] },
+                    needsPreparation: { $0.isEmpty }, prepare: { preparations += 1 },
+                    mayContinue: { poll < canceled }, pause: { poll += 1 })
+                XCTAssertEqual(result, ready < canceled && ready <= 12 ? displays : nil, context)
+                let stop = min(ready, canceled, 12)
+                XCTAssertEqual(poll, stop, context)
+                XCTAssertEqual(readPolls, (0...stop).filter { $0 < canceled }, context)
+                XCTAssertEqual(preparations, ready > 0 && canceled > 0 ? 1 : 0, context)
+            }
+        }
+    }
 }

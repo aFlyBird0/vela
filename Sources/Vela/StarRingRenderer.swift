@@ -93,7 +93,6 @@ final class StarRingRenderer {
         let bloomLevels: Int
     }
     private var cachedReview: (ReviewKey, CGImage)?
-    private(set) var lastGPUTimeMilliseconds: Double = 0
     private(set) var geometryVertexCount = 0
     private(set) var liveFrames = 0
     private(set) var snapshots = 0
@@ -542,7 +541,6 @@ final class StarRingRenderer {
         guard encode(command: command, output: pass, surfaces: surfaces, parameters: frame) else { return nil }
         command.commit();command.waitUntilCompleted()
         guard command.status == .completed else { return nil }
-        lastGPUTimeMilliseconds = max(0, command.gpuEndTime-command.gpuStartTime)*1000
         var bytes = Data(count: side*side*4)
         bytes.withUnsafeMutableBytes { target.getBytes($0.baseAddress!,bytesPerRow: side*4,
             from: MTLRegionMake2D(0,0,side,side),mipmapLevel: 0) }
@@ -553,12 +551,6 @@ final class StarRingRenderer {
         snapshots += 1
         cachedReview = (key,image)
         return image
-    }
-
-    /// Same passes as the drawable, at the candidate's actual physical resolution.
-    func qualityImage(time: Double, bodyPixels: Int, samples: Float, bloomLevels: Int) -> CGImage? {
-        let side = max(24,Int(ceil(Float(bodyPixels)*1.5*samples/6))*6)
-        return reviewImage(time:time,pixelFootprint:1/Float(bodyPixels),renderSide:side,bloomLevels:bloomLevels)
     }
 
     func bodyImage(time: Double, pixelFootprint: Float = 0) -> CGImage? {

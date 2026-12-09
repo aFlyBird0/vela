@@ -1,6 +1,31 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import TouchLabCore
+
+@Test func quantizedContactsKeepTheirIdentityAcrossLiftsAndSlotOrder() throws {
+    for id: UInt8 in [0, 1, 127, 254, 255] {
+        for tick in 0...32 {
+            let x = Double(tick) / 32
+            let y = 1 - x
+            let contact = TouchscreenReport.Contact(id: id, x: x, y: y)
+            let other = TouchscreenReport.Contact(id: id &+ 1, x: y, y: x)
+            for first in [true, false] {
+                let down = Array(try TouchscreenReport.encode(first ? [contact, other] : [other, contact]))
+                let up = Array(try TouchscreenReport.encode(first ? [contact.released, other] : [other, contact.released]))
+                let slot = first ? 1 : 7
+                #expect(up[slot] == 4 && down[slot] == 7)
+                #expect(down[slot + 1] == id)
+                #expect(down.last == 2 && up.last == 2)
+                #expect(down.enumerated().allSatisfy { index, value in index == slot || value == up[index] })
+                let reportX = Int(up[slot + 2]) | Int(up[slot + 3]) << 8
+                let reportY = Int(up[slot + 4]) | Int(up[slot + 5]) << 8
+                #expect(abs(Double(reportX) - x * 32767) <= 0.5)
+                #expect(abs(Double(reportY) - y * 32767) <= 0.5)
+            }
+        }
+    }
+}
 
 @Test func parallelReportLayout() throws {
     let contacts = [TouchscreenReport.Contact(id: 7, x: 0, y: 1), .init(id: 9, x: 1, y: 0.5)]
@@ -96,4 +121,46 @@ import Testing
     #expect(depth == 0 && stack.isEmpty && fingers == 2)
     #expect(bits == [1: 104])
     #expect(features == [2: 8])
+}
+
+@Test func teardownOnlySubmitsReportsForAnActiveDeviceThatAttemptedInput() throws {
+    let down = TouchscreenReport.Contact(id: 255, x: 0.25, y: 0.75)
+    let other = TouchscreenReport.Contact(id: 0, x: 1, y: 0)
+    for contacts in [[], [down], [down.released], [down, other], [other, down.released]] {
+        for activated in [false, true] {
+            for attempted in [false, true] {
+                let reports = TouchscreenReport.teardownReports(activated: activated, attemptedInput: attempted, contacts: contacts)
+                if activated && attempted {
+                    #expect(reports.count == 2)
+                    #expect(reports.first == contacts.map(\.released))
+                    #expect(reports.last == [])
+                } else {
+                    #expect(reports.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+@Test func touchReceiverAndReportCoordinatesFollowTheSelectedDisplay() {
+    for x: CGFloat in [-5120, 0, 2560] {
+        for y: CGFloat in [-1600, 0, 900] {
+            for size in [CGSize(width: 2056, height: 1329), CGSize(width: 1080, height: 1920)] {
+                let screen = CGRect(origin: CGPoint(x: x, y: y), size: size)
+                for top: CGFloat in [0, 24, 40] {
+                    let visible = CGRect(x: x + 60, y: y, width: size.width - 60, height: size.height - top)
+                    let local = TouchDisplayGeometry.receiverFrame(on: screen, visible: visible)
+                    let global = local.offsetBy(dx: x, dy: y)
+                    #expect(global.midX == visible.midX && global.midY == visible.midY)
+                    #expect(visible.contains(global))
+                    for u: CGFloat in [0, 0.25, 1] {
+                        for v: CGFloat in [0, 0.75, 1] {
+                            let point = CGPoint(x: x + u * size.width, y: y + v * size.height)
+                            #expect(TouchDisplayGeometry.normalized(point, on: screen) == CGPoint(x: u, y: 1 - v))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -33,6 +33,16 @@ final class RemoteNetworkTests: XCTestCase {
         for allInterfaces in [false, true] {
             let stable = LocalNetwork.InterfaceAddress(interface: "en0", address: "fd00::2", ipv6Flags: IN6_IFF_AUTOCONF)
             let ipv4 = LocalNetwork.InterfaceAddress(interface: "en0", address: "192.168.1.2")
+            for mask in 0..<(1 << invalidFlags.count) {
+                var flags = IN6_IFF_AUTOCONF
+                for (bit, flag) in invalidFlags.enumerated() where mask & (1 << bit) != 0 { flags |= flag }
+                for interface in ["en0", "utun4"] {
+                    let included = LocalNetwork.includes(interface: interface, address: "fd00::3",
+                                                         allInterfaces: allInterfaces, ipv6Flags: flags)
+                    XCTAssertEqual(included, mask == 0 && (allInterfaces || interface == "en0"),
+                                   "interface=\(interface), flags=\(flags), allInterfaces=\(allInterfaces)")
+                }
+            }
             let rejected = invalidFlags.enumerated().map { index, flags in
                 LocalNetwork.InterfaceAddress(interface: "en0", address: "fd00::\(index + 10)", ipv6Flags: flags)
             } + [LocalNetwork.InterfaceAddress(interface: "en0", address: "fd00::99")]

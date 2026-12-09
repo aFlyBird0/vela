@@ -3,7 +3,7 @@ import Foundation
 public enum LidPmsetOutput {
     public static func sleepDisabled(_ output: String) -> Bool? {
         guard output.contains("System-wide power settings:") else { return nil }
-        for line in output.split(separator: "\n") {
+        for line in output.split(whereSeparator: \.isNewline) {
             let columns = line.split(whereSeparator: \.isWhitespace)
             if columns.count >= 2 && columns[0] == "SleepDisabled" {
                 switch columns[1] {

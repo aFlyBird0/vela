@@ -30,8 +30,9 @@ those checks INCONCLUSIVE. These tests do not prove real unattended lock behavio
 The native language switching check restores the original language selection.
 The focused --check-settings-controls command verifies native compact switches,
 hover scrollbar rendering, stable scrolling, companion visibility preferences,
-and the companion blackout button with an inert action. It creates no hotkeys,
-power assertions, or remote services and can run alongside Vela.
+hover and selection in the companion's keep-awake mode popover, shortcut row states,
+countdown panel geometry, and the companion blackout button with an inert action.
+It creates no hotkeys, power assertions, or remote services and can run alongside Vela.
 Run the full --self-test in an isolated desktop session to avoid conflicts with
 another running Vela instance's hotkeys and real pointer/focus state.
 
@@ -46,9 +47,12 @@ Open http://127.0.0.1:8769 in a fresh browser context. Load these scripts and ca
   /pinch-tests.js    -> await runPinchChecks()
   /virtual-tests.js  -> await runVirtualPresetChecks()
   /layout-tests.js   -> await runResponsiveLayoutChecks()
+  /layout-tests.js   -> await runResponsiveLayoutMatrix()
   /mouse-sidebar-tests.js -> await runMouseSidebarChecks()
   /keyboard-layout-tests.js -> await runKeyboardLayoutChecks()
-Run language checks first, on a fresh page. Also check a narrow/mobile viewport.
+Run language checks first, on a fresh page. The layout matrix exercises the real
+web UI at 35 viewport sizes in an isolated mock session, reusing a single peer
+throughout.
 Run layout checks at 320, 360, 390, 430, 768, 800, 844, 1024, 1100, 1101, 1280,
 and 1440 CSS pixels, including a short landscape viewport. These check both
 languages, toolbar label bounds and reachability, status/metrics separation,
@@ -80,6 +84,11 @@ Language switching must retain connections and input values, and default to Engl
 without an existing selection. Native/web translation catalogs must remain identical.
 Codec checks inject a verified HEVC receiver with stalled decoding, then require
 an authenticated H.264 replacement with restored input and no reconnect loop.
+
+The historical regression coverage and remaining live checks are documented in
+Design/vela-regression-properties-2026-12-09.md. Generated cases use fixed
+boundaries, permutations, and explicit state sequences. Failure messages should
+identify the inputs or transition so a case can be reproduced directly.
 
 Bundle validation:
   zsh -n scripts/build-app.sh scripts/package-ci.sh scripts/create-dmg.sh

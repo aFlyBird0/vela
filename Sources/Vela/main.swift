@@ -4,7 +4,38 @@ import RemoteRTC
 
 runUpdateInstallerIfRequested()
 
+let removedCommandLineOptions: Set<String> = [
+    "--remote-settings-review",
+    "--live-star-ring-review",
+    "--live-effect-review",
+    "--generate-material-review",
+    "--generate-star-ring-quality-review",
+    "--generate-star-ring-review",
+    "--generate-effect-previews",
+    "--export-material-temporal-sampling",
+    "--check-material-cycle",
+    "--check-whale-vector-cycle",
+    "--check-star-ring-cycle",
+    "--review-palette",
+    "--review-animate",
+    "--check-display-pixels"
+]
+if let removed = CommandLine.arguments.dropFirst().first(where: removedCommandLineOptions.contains) {
+    fputs("Removed command-line option: \(removed)\n", stderr)
+    exit(2)
+}
+
 let app = NSApplication.shared
+func hasAnotherVelaInstance() -> Bool {
+    NSRunningApplication.runningApplications(withBundleIdentifier: "app.aiomni.awakepet")
+        .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier })
+}
+func requireSingleVelaInstanceForLidTest() {
+    guard !hasAnotherVelaInstance() else {
+        fputs("Close the normal Vela instance before a lid live test\n", stderr)
+        exit(2)
+    }
+}
 if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog"), CommandLine.arguments.count > index + 1 {
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in exit(await PhysicalDisplayWatchdog.run(directory: URL(fileURLWithPath: CommandLine.arguments[index+1]))) }
@@ -36,92 +67,15 @@ if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog")
     app.delegate = delegate
     app.setActivationPolicy(.regular)
     withExtendedLifetime(delegate) { app.run() }
-} else if CommandLine.arguments.contains("--remote-settings-review") {
-    let delegate = RemoteSettingsReview()
-    app.delegate = delegate
-    app.setActivationPolicy(.regular)
-    withExtendedLifetime(delegate) { app.run() }
 } else if CommandLine.arguments.contains("--occlusion-cover") {
     let delegate = OcclusionCover()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)
     withExtendedLifetime(delegate) { app.run() }
-} else if CommandLine.arguments.contains("--live-star-ring-review") || CommandLine.arguments.contains("--live-effect-review") {
-    let delegate = StarRingLiveReview()
-    app.delegate = delegate
-    app.setActivationPolicy(.accessory)
-    let menu = NSMenu()
-    let application = NSMenuItem()
-    let submenu = NSMenu()
-    submenu.addItem(withTitle: L("Quit visual review"),action: #selector(NSApplication.terminate(_:)),keyEquivalent: "q")
-    application.submenu = submenu
-    menu.addItem(application)
-    app.mainMenu = menu
-    withExtendedLifetime(delegate) { app.run() }
-} else if let index = CommandLine.arguments.firstIndex(of:"--generate-material-review"),CommandLine.arguments.count > index+1 {
-    app.setActivationPolicy(.prohibited)
-    var selected: PetPalette?
-    if let paletteIndex = CommandLine.arguments.firstIndex(of:"--review-palette"),CommandLine.arguments.count > paletteIndex+1 {
-        selected = PetPalette(rawValue:CommandLine.arguments[paletteIndex+1])
-    }
-    do { try generateMaterialReview(at:URL(fileURLWithPath:CommandLine.arguments[index+1]),palette:selected,
-        animated:CommandLine.arguments.contains("--review-animate")) }
-    catch { fputs("Material review failed: \(error.localizedDescription)\n",stderr);exit(1) }
-} else if let index = CommandLine.arguments.firstIndex(of: "--generate-star-ring-quality-review"), CommandLine.arguments.count > index + 1 {
-    app.setActivationPolicy(.prohibited)
-    do { try generateStarRingQualityReview(at: URL(fileURLWithPath:CommandLine.arguments[index+1])) }
-    catch { fputs("Quality review failed: \(error.localizedDescription)\n",stderr);exit(1) }
-} else if let index = CommandLine.arguments.firstIndex(of: "--generate-star-ring-review"), CommandLine.arguments.count > index + 1 {
-    app.setActivationPolicy(.prohibited)
-    do { try generateStarRingReview(at: URL(fileURLWithPath: CommandLine.arguments[index + 1])) }
-    catch { fputs("Review generation failed: \(error.localizedDescription)\n", stderr); exit(1) }
-} else if let index = CommandLine.arguments.firstIndex(of: "--generate-effect-previews"), CommandLine.arguments.count > index + 1 {
-    app.setActivationPolicy(.prohibited)
-    do { try generateEffectPreviews(at: URL(fileURLWithPath: CommandLine.arguments[index + 1])) }
-    catch { fputs("Preview generation failed: \(error.localizedDescription)\n", stderr); exit(1) }
 } else if let index = CommandLine.arguments.firstIndex(of: "--generate-iconset"), CommandLine.arguments.count > index + 1 {
     app.setActivationPolicy(.prohibited)
     do { try generateAppIconSet(at: URL(fileURLWithPath: CommandLine.arguments[index + 1])) }
     catch { fputs("Icon generation failed: \(error.localizedDescription)\n", stderr); exit(1) }
-} else if CommandLine.arguments.contains("--export-material-temporal-sampling") {
-    app.setActivationPolicy(.prohibited)
-    do {
-        guard let index = CommandLine.arguments.firstIndex(of: "--review-palette"),
-              index + 1 < CommandLine.arguments.count,
-              let palette = PetPalette(rawValue: CommandLine.arguments[index + 1]) else {
-            throw NSError(domain: "MaterialSampling", code: 5)
-        }
-        var pixels = 48
-        if let index = CommandLine.arguments.firstIndex(of: "--check-display-pixels"),
-           index + 1 < CommandLine.arguments.count,
-           let value = Int(CommandLine.arguments[index + 1]) { pixels = value }
-        try exportMaterialTemporalSampling(palette: palette, bodyPixels: pixels)
-    } catch { fputs("Temporal sampling export failed: \(error.localizedDescription)\n", stderr); exit(1) }
-} else if CommandLine.arguments.contains("--check-material-cycle") || CommandLine.arguments.contains("--check-whale-vector-cycle") {
-    app.setActivationPolicy(.prohibited)
-    do {
-        guard let index = CommandLine.arguments.firstIndex(of:"--review-palette"),CommandLine.arguments.count>index+1,
-              let palette = PetPalette(rawValue:CommandLine.arguments[index+1]) else {
-            throw NSError(domain:"MaterialCycle",code:5,userInfo:[NSLocalizedDescriptionKey:"--review-palette is required"])
-        }
-        var pixels = 48
-        if let index = CommandLine.arguments.firstIndex(of:"--check-display-pixels"),CommandLine.arguments.count>index+1,
-           let requested = Int(CommandLine.arguments[index+1]) { pixels = requested }
-        try verifyMaterialCycle(palette:palette,bodyPixels:pixels,whaleVector:CommandLine.arguments.contains("--check-whale-vector-cycle"))
-    } catch { fputs("Material cycle failed: \(error.localizedDescription)\n",stderr);exit(1) }
-} else if CommandLine.arguments.contains("--check-star-ring-cycle") {
-    app.setActivationPolicy(.prohibited)
-    do {
-        var displayPixels = 48
-        if let index = CommandLine.arguments.firstIndex(of:"--check-display-pixels") {
-            guard index+1 < CommandLine.arguments.count,let value = Int(CommandLine.arguments[index+1]) else {
-                throw NSError(domain:"StarRingCycle",code:4,userInfo:[NSLocalizedDescriptionKey:L("--check-display-pixels requires an integer from 12 to 192")])
-            }
-            displayPixels = value
-        }
-        try verifyStarRingCycle(displayPixels:displayPixels)
-    }
-    catch { fputs("Cycle check failed: \(error.localizedDescription)\n",stderr);exit(1) }
 } else if CommandLine.arguments.contains("--watch-policy-test") {
     verifyDutyEngine()
     verifyAgentActivityAnalyzer()
@@ -130,11 +84,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog")
     do { try verifyLidWatchdog() }
     catch { fputs("Lid watchdog test failed: \(error.localizedDescription)\n", stderr); exit(1) }
 } else if CommandLine.arguments.contains("--lid-pending-auth-live-test") {
-    guard !NSRunningApplication.runningApplications(withBundleIdentifier: "app.aiomni.awakepet")
-        .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else {
-        fputs("Close the normal Vela instance before a lid live test\n", stderr)
-        exit(2)
-    }
+    requireSingleVelaInstanceForLidTest()
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in
         let lid = LidServiceClient()
@@ -163,11 +113,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog")
     }
     RunLoop.main.run()
 } else if CommandLine.arguments.contains("--lid-external-live-test") {
-    guard !NSRunningApplication.runningApplications(withBundleIdentifier: "app.aiomni.awakepet")
-        .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else {
-        fputs("Close the normal Vela instance before a lid live test\n", stderr)
-        exit(2)
-    }
+    requireSingleVelaInstanceForLidTest()
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in
         let lid = LidServiceClient()
@@ -202,11 +148,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog")
 } else if CommandLine.arguments.contains("--lid-battery-live-test") ||
     CommandLine.arguments.contains("--lid-thermal-live-test") {
     let testingHeat = CommandLine.arguments.contains("--lid-thermal-live-test")
-    guard !NSRunningApplication.runningApplications(withBundleIdentifier: "app.aiomni.awakepet")
-        .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else {
-        fputs("Close the normal Vela instance before a lid live test\n", stderr)
-        exit(2)
-    }
+    requireSingleVelaInstanceForLidTest()
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in
         guard let initialBattery = PowerSafetyMonitor.battery(),
@@ -297,11 +239,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog")
         fputs("--lid-live-test requires a duration of 3–300 seconds\n", stderr)
         exit(2)
     }
-    guard !NSRunningApplication.runningApplications(withBundleIdentifier: "app.aiomni.awakepet")
-        .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else {
-        fputs("Close the normal Vela instance before a lid live test\n", stderr)
-        exit(2)
-    }
+    requireSingleVelaInstanceForLidTest()
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in
         let lid = LidServiceClient()
@@ -358,10 +296,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--remote-display-watchdog")
     runVerificationApplication()
 } else {
     // LaunchServices normally enforces this; also avoid duplicate global hotkeys on direct launches.
-    if NSRunningApplication.runningApplications(withBundleIdentifier: "app.aiomni.awakepet")
-        .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
-        exit(0)
-    }
+    if hasAnotherVelaInstance() { exit(0) }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

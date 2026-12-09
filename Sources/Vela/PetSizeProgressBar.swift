@@ -56,23 +56,12 @@ final class PetSizeProgressBar: NSControl {
     }
 
     func position(for size: Double) -> Double {
-        let size = size.isFinite ? min(512, max(24, size)) : 48
-        for index in 1..<stops.count where size <= stops[index].size {
-            let previous = stops[index - 1], next = stops[index]
-            return previous.position + (size - previous.size) / (next.size - previous.size)
-                * (next.position - previous.position)
-        }
-        return 1
+        let clamped = size.isFinite ? min(512, max(24, size)) : 48
+        return SettingsSlider.interpolate(clamped, through: stops.map { ($0.size, $0.position) })
     }
 
     func size(at position: Double) -> Double {
-        let position = min(1, max(0, position))
-        for index in 1..<stops.count where position <= stops[index].position {
-            let previous = stops[index - 1], next = stops[index]
-            return (previous.size + (position - previous.position) / (next.position - previous.position)
-                * (next.size - previous.size)).rounded()
-        }
-        return 512
+        SettingsSlider.interpolate(min(1, max(0, position)), through: stops).rounded()
     }
 
     override func keyDown(with event: NSEvent) {

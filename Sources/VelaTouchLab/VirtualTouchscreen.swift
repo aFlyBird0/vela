@@ -198,10 +198,11 @@ final class VirtualTouchscreen {
     }
 
     func close() async {
-        if evidence.values["deviceActivated"] as? Bool == true && inputReportAttempted {
+        let reports = TouchscreenReport.teardownReports(activated: evidence.values["deviceActivated"] as? Bool == true,
+                                                        attemptedInput: inputReportAttempted, contacts: contacts)
+        if !reports.isEmpty {
             do {
-                try await send(contacts.map(\.released))
-                try await send([])
+                for report in reports { try await send(report) }
                 evidence.values["releaseReportsSubmitted"] = true
             } catch {
                 evidence.values["releaseReportsSubmitted"] = false

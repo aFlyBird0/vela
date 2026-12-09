@@ -602,6 +602,7 @@ final class DelayedHelpButton: NSButton {
 final class HoverPetContainer: NSView {
     var pet: NSView?
     var controls: NSView?
+    weak var hoverPopover: NSPopover?
     var onControlsHidden: (() -> Void)?
     private var tracking: NSTrackingArea?
     private var dismissal: Timer?
@@ -632,7 +633,7 @@ final class HoverPetContainer: NSView {
                 guard let self, let window = self.window else { return }
                 let point = self.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
                 self.refreshHover(point: point, now: ProcessInfo.processInfo.systemUptime,
-                    visible: window.isVisible && window.occlusionState.contains(.visible))
+                    visible: window.isVisible && (window.occlusionState.contains(.visible) || self.popoverHoverBounds != nil))
             }
         }
         monitor.tolerance = 0.03
@@ -658,14 +659,24 @@ final class HoverPetContainer: NSView {
 
     func refreshHover(point: NSPoint, now: TimeInterval, visible: Bool) {
         guard visible else { setControlsVisible(false); outsideAt = nil; return }
-        let area = controlsVisible ? bounds : (pet?.frame ?? bounds)
-        if area.contains(point) {
+        if containsHoverPoint(point) {
             outsideAt = nil
             setControlsVisible(true)
         } else if controlsVisible {
             if let outsideAt, now - outsideAt >= 0.18 { setControlsVisible(false); self.outsideAt = nil }
             else if outsideAt == nil { outsideAt = now }
         }
+    }
+
+    private var popoverHoverBounds: NSRect? {
+        guard let window, let hoverPopover, hoverPopover.isShown,
+              let popoverWindow = hoverPopover.contentViewController?.view.window, popoverWindow.isVisible else { return nil }
+        return convert(window.convertFromScreen(popoverWindow.frame), from: nil)
+    }
+
+    private func containsHoverPoint(_ point: NSPoint) -> Bool {
+        guard controlsVisible else { return (pet?.frame ?? bounds).contains(point) }
+        return bounds.contains(point) || popoverHoverBounds?.contains(point) == true
     }
 
     override func updateTrackingAreas() {
@@ -685,8 +696,7 @@ final class HoverPetContainer: NSView {
             MainActor.assumeIsolated {
                 guard let self, let window = self.window else { return }
                 let point = self.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-                // Keep controls available while traversing the small gap below the pet.
-                if !self.bounds.contains(point) { self.setControlsVisible(false) }
+                if !self.containsHoverPoint(point) { self.setControlsVisible(false) }
             }
         }
     }
@@ -880,6 +890,7 @@ final class PetController {
         modePopover.contentViewController = popoverController
         modePopover.contentSize = popoverView.frame.size
         modePopover.behavior = .transient
+        container.hoverPopover = modePopover
         modeOutsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in self?.modePopover.close() }
@@ -933,6 +944,7 @@ final class PetController {
         refreshBlackoutButton()
         container.addSubview(controls)
         container.onControlsHidden = { [weak self] in
+            self?.modePopover.close()
             self?.powerButton.dismissHelp()
             self?.modeButton.dismissHelp()
             self?.agentButton.dismissHelp()

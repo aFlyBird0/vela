@@ -135,18 +135,18 @@ final class BlackoutCountdownView: NSView {
 
 @MainActor
 final class BlackoutCountdown {
-    private final class TransitionCover: NSPanel {
+    private final class DisplayPanel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
 
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-            // The cover must span the old and new screen positions during reconfiguration.
+            // Keep explicit display coordinates, even when an output moves or the cover spans screens.
             frameRect
         }
     }
 
     private var windows: [(displayID: UInt32, panel: NSPanel)] = []
-    private var transitionCover: TransitionCover?
+    private var transitionCover: DisplayPanel?
     private var timer: Timer?
     private var screenObserver: NSObjectProtocol?
     private var tap: CFMachPort?
@@ -189,20 +189,7 @@ final class BlackoutCountdown {
         began = ProcessInfo.processInfo.systemUptime
         for screen in NSScreen.screens {
             guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
-            let panel = PetPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
-                                 backing: .buffered, defer: false)
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.hasShadow = false
-            panel.isReleasedWhenClosed = false
-            panel.hidesOnDeactivate = false
-            panel.ignoresMouseEvents = true
-            panel.animationBehavior = .none
-            panel.title = L("Display blackout countdown")
-            panel.level = .screenSaver
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            panel.contentView = BlackoutCountdownView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            panel.contentView?.autoresizingMask = [.width, .height]
+            let panel = Self.makeCountdownPanel(frame: screen.frame)
             panel.orderFrontRegardless()
             windows.append((displayID.uint32Value, panel))
         }
@@ -215,6 +202,25 @@ final class BlackoutCountdown {
         }
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    static func makeCountdownPanel(frame: NSRect) -> NSPanel {
+        let panel = DisplayPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = true
+        panel.animationBehavior = .none
+        panel.title = L("Display blackout countdown")
+        panel.level = .screenSaver
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = BlackoutCountdownView(frame: NSRect(origin: .zero, size: frame.size))
+        panel.contentView?.autoresizingMask = [.width, .height]
+        panel.setFrame(frame, display: false)
+        return panel
     }
 
     private func update() {
@@ -320,8 +326,8 @@ final class BlackoutCountdown {
         }
     }
 
-    private func makeTransitionCover(frame: NSRect) -> TransitionCover {
-        let panel = TransitionCover(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+    private func makeTransitionCover(frame: NSRect) -> DisplayPanel {
+        let panel = DisplayPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                     backing: .buffered, defer: false)
         panel.backgroundColor = .black
         panel.isOpaque = true

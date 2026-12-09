@@ -1,4 +1,5 @@
 import AppKit
+import TouchLabCore
 import VelaLocalization
 
 /// A passive recognizer: direct touches are delivered here, not through sendEvent.
@@ -25,13 +26,12 @@ final class DirectTouchObserver: NSGestureRecognizer {
             var sample: [String: Any] = ["kind": "directTouch", "phase": key, "x": point.x, "y": point.y]
             if let view, let window = view.window, let screen = window.screen, let evidence {
                 let global = window.convertPoint(toScreen: view.convert(point, to: nil))
-                let normalizedX = (global.x - screen.frame.minX) / screen.frame.width
-                let normalizedY = (screen.frame.maxY - global.y) / screen.frame.height
-                sample["displayNormalizedX"] = normalizedX
-                sample["displayNormalizedY"] = normalizedY
+                let normalized = TouchDisplayGeometry.normalized(global, on: screen.frame)
+                sample["displayNormalizedX"] = normalized.x
+                sample["displayNormalizedY"] = normalized.y
                 let match = evidence.lastReportedContacts.first {
-                    abs($0.x - normalizedX) * screen.frame.width <= 20 &&
-                    abs($0.y - normalizedY) * screen.frame.height <= 20 &&
+                    abs($0.x - normalized.x) * screen.frame.width <= 20 &&
+                    abs($0.y - normalized.y) * screen.frame.height <= 20 &&
                     ((phase == .ended || phase == .cancelled) ? !$0.touching : $0.touching)
                 }
                 if let match {
@@ -70,10 +70,7 @@ final class TouchReceiver: NSObject, NSGestureRecognizerDelegate {
 
     init(screen: NSScreen, evidence: TouchEvidence) {
         self.evidence = evidence
-        let area = screen.visibleFrame
-        window = NSWindow(contentRect: NSRect(x: area.midX - screen.frame.minX - 340,
-                                               y: area.midY - screen.frame.minY - 250,
-                                               width: 680, height: 500),
+        window = NSWindow(contentRect: TouchDisplayGeometry.receiverFrame(on: screen.frame, visible: screen.visibleFrame),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false, screen: screen)
         super.init()
         window.title = L("Vela Touch Lab")
@@ -138,9 +135,7 @@ final class TouchReceiver: NSObject, NSGestureRecognizerDelegate {
             throw NSError(domain: "VelaTouchLab.Display", code: 1)
         }
         let global = window.convertPoint(toScreen: scroll.convert(point, to: nil))
-        // AppKit has bottom-left points. Reports use top-left normalized display space.
-        let normalized = NSPoint(x: (global.x - screen.frame.minX) / screen.frame.width,
-                                 y: (screen.frame.maxY - global.y) / screen.frame.height)
+        let normalized = TouchDisplayGeometry.normalized(global, on: screen.frame)
         guard (0...1).contains(normalized.x), (0...1).contains(normalized.y) else {
             throw NSError(domain: "VelaTouchLab.Display", code: 2)
         }

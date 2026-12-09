@@ -3,6 +3,24 @@ import CryptoKit
 @testable import AppUpdateCore
 
 final class UpdateTests: XCTestCase {
+    func testReleaseOrderingUsesTheNumericVersionTupleWithOrWithoutTagPrefix() throws {
+        let values = [0, 1, 2, 9, 10, 100]
+        let ascending = values.flatMap { major in values.flatMap { minor in values.map { (major, minor, $0) } } }
+        var previous: AppVersion?
+        for (major, minor, patch) in ascending {
+            let string = "\(major).\(minor).\(patch)"
+            let version = try XCTUnwrap(AppVersion(string))
+            XCTAssertEqual(AppVersion("v" + string), version)
+            if let previous { XCTAssertLessThan(previous, version, string) }
+            XCTAssertNil(AppVersion(string + "-rc.1"))
+            previous = version
+        }
+        for patch in values {
+            let result = try ReleaseUpdate.parse(release(), currentVersion: "0.0.\(patch)")
+            XCTAssertEqual(result?.version, patch < 4 ? "0.0.4" : nil)
+        }
+    }
+
     func testVersionsNeverDowngradeOrTreatPrereleasesAsStable() {
         XCTAssertLessThan(AppVersion("v0.0.9")!, AppVersion("0.0.10")!)
         XCTAssertEqual(AppVersion("v1.2.3"), AppVersion("1.2.3"))
@@ -96,6 +114,48 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(launched, old)
         XCTAssertEqual(try Data(contentsOf: old), Data("new app".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+    }
+
+    func testRepeatedInstallAttemptsLeaveTheLastSuccessfullyLaunchedBundleIntact() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = FileManager.default
+        for mask in 0..<16 {
+            let directory = root.appendingPathComponent("trial-\(mask)")
+            let installed = directory.appendingPathComponent("Vela.app")
+            let staged = directory.appendingPathComponent("New Vela.app")
+            func writeBundle(at url: URL, version: Int) throws {
+                try manager.createDirectory(at: url, withIntermediateDirectories: true)
+                try Data([UInt8(version)]).write(to: url.appendingPathComponent("build-\(version)"))
+            }
+            try writeBundle(at: installed, version: 0)
+            var expected = 0
+            for attempt in 1...4 {
+                let shouldLaunch = mask & (1 << (attempt - 1)) != 0
+                let context = "mask=\(mask), attempt=\(attempt)"
+                try writeBundle(at: staged, version: attempt)
+                var calls = 0
+                func install() throws {
+                    try UpdateInstaller.replaceApplication(staged: staged, destination: installed) { url in
+                        calls += 1
+                        XCTAssertEqual(url, installed, context)
+                        XCTAssertEqual(try manager.contentsOfDirectory(atPath: url.path), ["build-\(attempt)"], context)
+                        if !shouldLaunch { throw UpdateError.processFailed }
+                    }
+                }
+                if shouldLaunch {
+                    try install()
+                    expected = attempt
+                } else {
+                    XCTAssertThrowsError(try install(), context)
+                }
+                XCTAssertEqual(calls, 1, context)
+                XCTAssertEqual(try manager.contentsOfDirectory(atPath: directory.path), ["Vela.app"], context)
+                XCTAssertEqual(try manager.contentsOfDirectory(atPath: installed.path), ["build-\(expected)"], context)
+                XCTAssertEqual(try Data(contentsOf: installed.appendingPathComponent("build-\(expected)")),
+                               Data([UInt8(expected)]), context)
+            }
+        }
     }
 
     private func temporaryDirectory() throws -> URL {

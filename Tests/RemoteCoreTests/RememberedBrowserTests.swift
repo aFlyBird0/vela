@@ -2,6 +2,32 @@ import XCTest
 @testable import RemoteCore
 
 final class RememberedBrowserTests: XCTestCase {
+    func testRotatingOneRememberedBrowserNeverRevokesOtherBrowsers() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = RemoteFiles(directory: directory)
+        let now = Date(timeIntervalSince1970: 1200)
+        let binding = "host-a"
+        let store = RememberedBrowsers(files: files)
+        var tokens = try (0..<3).map { _ in try store.issue(binding: binding, replacing: nil, now: now) }
+        var previous: [String] = []
+        for step in 0..<18 {
+            let index = (step * 5) % tokens.count
+            let time = now.addingTimeInterval(Double(step + 1))
+            let loaded = RememberedBrowsers(files: files)
+            let token = tokens[index]
+            previous.append(token)
+            tokens[index] = try loaded.issue(binding: binding, replacing: token, now: time)
+            for revoked in previous {
+                XCTAssertFalse(try loaded.validate(revoked, binding: binding, now: time), "rotation \(step)")
+            }
+            for active in tokens {
+                XCTAssertTrue(try loaded.validate(active, binding: binding, now: time), "rotation \(step)")
+                XCTAssertFalse(try loaded.validate(active, binding: "host-b", now: time), "rotation \(step)")
+            }
+        }
+    }
+
     func testPersistenceHashingExpiryReplacementAndRevocation() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

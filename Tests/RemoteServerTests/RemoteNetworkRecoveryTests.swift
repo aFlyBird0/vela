@@ -4,6 +4,25 @@ import RemoteCore
 @testable import RemoteServer
 
 final class RemoteNetworkRecoveryTests: XCTestCase {
+    func testRebindingNeedsAnUninterruptedStableChangeAndNoPeer() {
+        let original = ["192.168.1.2", "2001:db8::1"]
+        let replacement = ["2001:db8::2"]
+        for interruption in [[], original, ["192.168.2.7"]] {
+            for elapsed in [0.0, 14.999, 15, 15.001, 60] {
+                for peer in [false, true] {
+                    var tracker = RemoteAddressChangeTracker()
+                    XCTAssertFalse(tracker.shouldRebind(current: original, observed: replacement, now: 0, hasPeer: false))
+                    XCTAssertFalse(tracker.shouldRebind(current: original, observed: interruption, now: 12, hasPeer: false))
+                    XCTAssertFalse(tracker.shouldRebind(current: original, observed: replacement, now: 30, hasPeer: false))
+                    XCTAssertEqual(tracker.shouldRebind(current: original, observed: replacement, now: 30 + elapsed, hasPeer: peer),
+                                   elapsed >= 15 && !peer, "interruption=\(interruption), elapsed=\(elapsed), peer=\(peer)")
+                    tracker.reset()
+                    XCTAssertFalse(tracker.shouldRebind(current: original, observed: replacement, now: 100, hasPeer: false))
+                }
+            }
+        }
+    }
+
     func testAddressChangesWaitForStableNetworkAndIdleMedia() {
         var changes = RemoteAddressChangeTracker()
         let original = ["192.168.1.2"], replacement = ["192.168.2.2"]

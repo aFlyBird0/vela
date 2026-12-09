@@ -64,4 +64,24 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: certificate, encoding: .utf8), "existing-trust")
         XCTAssertFalse(FileManager.default.fileExists(atPath: modern.appendingPathComponent("server.crt").path))
     }
+
+    func testEveryCatalogTemplateTreatsInterpolatedArgumentsAsOpaque() throws {
+        let marker = try NSRegularExpression(pattern: #"\{(\d+)\}"#)
+        for (key, chinese) in Localization.chinese where key.contains("{") {
+            for language in VelaLanguage.allCases {
+                let template = language == .english ? key : chinese
+                let input = template as NSString
+                let matches = marker.matches(in: template, range: NSRange(location: 0, length: input.length))
+                let slots = try matches.map { try XCTUnwrap(Int(input.substring(with: $0.range(at: 1)))) }
+                guard let last = slots.max() else { continue }
+                let arguments = (0...last).map { "📺\($0) {0} {1} $1\n" }
+                let expected = NSMutableString(string: template)
+                for (match, slot) in zip(matches, slots).reversed() {
+                    expected.replaceCharacters(in: match.range, with: arguments[slot])
+                }
+                XCTAssertEqual(Localization.text(key, arguments: arguments, language: language),
+                               expected as String, "\(language) \(key)")
+            }
+        }
+    }
 }

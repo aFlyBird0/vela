@@ -2,7 +2,7 @@
 window.runResponsiveLayoutChecks = async () => {
   if (!window.__sessionFixture) throw Error('Responsive checks require the mock session');
   const $ = id => document.getElementById(id), results = [];
-  const assert = (value, label) => { if (!value) throw Error(`${innerWidth}px: ${label}`); results.push(label); };
+  const assert = (value, label) => { if (!value) throw Error(`${innerWidth}x${innerHeight}: ${label}`); results.push(label); };
   const frame = element => element.getBoundingClientRect();
   const overlaps = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const inside = (a, b) => a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
@@ -56,6 +56,10 @@ window.runResponsiveLayoutChecks = async () => {
       const panel = $(id), rect = frame(panel), workspace = frame($('workspace'));
       assert(!panel.hidden && inside(rect, workspace), `${language}: ${id} fits the workspace`);
       assert(panel.scrollWidth <= panel.clientWidth + 1, `${language}: ${id} has no horizontal content overflow`);
+      if (id === 'keyboard-panel') {
+        const side = innerWidth > innerHeight && workspace.height >= 180 && workspace.width >= 772;
+        assert($('keyboard-layout-switch').hidden === !side, `${language}: side keyboard offered only when both columns fit`);
+      }
       if (id === 'keyboard-panel' && $('desktop').classList.contains('keyboard-docked')) {
         await new Promise(resolve => setTimeout(resolve, 300));
         assert(frame($('screen')).right <= rect.left + 1, `${language}: side keyboard leaves the remote screen beside it`);
@@ -74,4 +78,47 @@ window.runResponsiveLayoutChecks = async () => {
   assert(__peer === peer && __requests.filter(path => path === 'offer').length === offers, 'layout and language checks preserve the session');
   assert(__peer.connectionState === 'connected', 'fixture remains connected');
   return {width: innerWidth, height: innerHeight, passed: results.length};
+};
+
+window.runResponsiveLayoutMatrix = async () => {
+  if (!window.__sessionFixture) throw Error('Responsive checks require the mock session');
+  const frame = document.createElement('iframe');
+  frame.title = 'Mock browser layout test';
+  frame.style.cssText = 'position:fixed;left:0;top:0;border:0;opacity:0;pointer-events:none';
+  const sizes = [[320, 568], [360, 800], [568, 320], [844, 390], [1440, 900]];
+  for (const width of [771, 772, 773]) sizes.push([width, 390]);
+  for (const breakpoint of [420, 800, 1100]) {
+    for (const width of [breakpoint - 1, breakpoint, breakpoint + 1]) {
+      sizes.push([width, 720], [width, 390]);
+    }
+  }
+  for (const height of [499, 500, 501]) sizes.push([844, height], [1280, height]);
+  sizes.push([500, 501], [500, 500], [501, 500]);
+  try {
+    await new Promise((resolve, reject) => {
+      frame.addEventListener('load', resolve, {once: true});
+      frame.addEventListener('error', reject, {once: true});
+      frame.src = '/';
+      document.body.append(frame);
+    });
+    const child = frame.contentWindow;
+    const script = child.document.createElement('script');
+    await new Promise((resolve, reject) => {
+      script.onload = resolve;
+      script.onerror = reject;
+      script.src = '/layout-tests.js';
+      child.document.head.append(script);
+    });
+    const results = [];
+    for (const [width, height] of sizes) {
+      Object.assign(frame.style, {width: `${width}px`, height: `${height}px`});
+      await new Promise(resolve => child.requestAnimationFrame(() => child.requestAnimationFrame(resolve)));
+      if (child.innerWidth !== width || child.innerHeight !== height) throw Error(`Fixture size mismatch for ${width}x${height}`);
+      results.push(await child.runResponsiveLayoutChecks());
+    }
+    if (child.__requests.filter(path => path === 'offer').length !== 1) throw Error('Resizing renegotiated the peer');
+    return results;
+  } finally {
+    frame.remove();
+  }
 };

@@ -45,4 +45,12 @@ final class SettingsSlider: NSView {
         }
     }
     @objc private func changed() { onChange?(slider.doubleValue) }
+
+    static func interpolate(_ value: Double, through stops: [(Double, Double)]) -> Double {
+        for index in 1..<stops.count where value <= stops[index].0 {
+            let previous = stops[index - 1], next = stops[index]
+            return previous.1 + (value - previous.0) / (next.0 - previous.0) * (next.1 - previous.1)
+        }
+        return stops.last?.1 ?? 0
+    }
 }

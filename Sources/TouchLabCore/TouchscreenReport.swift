@@ -19,6 +19,11 @@ public enum TouchscreenReport {
         public var released: Contact { Contact(id: id, x: x, y: y, touching: false) }
     }
 
+    package static func teardownReports(activated: Bool, attemptedInput: Bool, contacts: [Contact]) -> [[Contact]] {
+        guard activated, attemptedInput else { return [] }
+        return [contacts.map(\.released), []]
+    }
+
     public enum ValidationError: Error { case tooManyContacts, duplicateID, invalidCoordinate, invalidFeatureRequest }
 
     /// A complete feature wire report includes its report ID prefix.

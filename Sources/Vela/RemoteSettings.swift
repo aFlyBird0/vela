@@ -373,27 +373,3 @@ final class RemoteSettingsController: NSObject {
         refresh()
     }
 }
-
-/// Isolated visual QA entry point: it does not create a pet, register shortcuts,
-/// acquire power assertions, or enable the remote listener.
-@MainActor
-final class RemoteSettingsReview: NSObject, NSApplicationDelegate {
-    private let controller = RemoteSettingsController()
-    private var window: NSWindow!
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 650),
-                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = L("Vela Remote Settings Review")
-        window.isReleasedWhenClosed = false
-        let content = window.contentView!
-        content.addSubview(controller.view)
-        controller.view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            controller.view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            controller.view.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            controller.view.topAnchor.constraint(equalTo: content.topAnchor, constant: 24)
-        ])
-        window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-    }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-}
