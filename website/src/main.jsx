@@ -3,6 +3,7 @@ import { BehaviorSubject, combineLatest, map, startWith, Subject, switchMap, tim
 import copy from "./copy.json";
 import fallback from "./release-fallback.json";
 import { repository, releasesApi, releasesUrl, selectDownload } from "./releases.mjs";
+import { installHeaderRefraction } from "./header-glass.mjs";
 import { icon } from "./icons.jsx";
 import comic from "../assets/vela-comic.avif";
 import orbit from "../assets/vela-orbit.avif";
@@ -29,10 +30,13 @@ const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 const storedTheme = readPreference("vela.site.theme");
 const theme = new BehaviorSubject(storedTheme ?? (systemTheme.matches ? "dark" : "light"));
 const feature = new BehaviorSubject(0);
+const displaysDisconnected = new BehaviorSubject(true);
 const download = new BehaviorSubject(fallback);
 
 const messages = locale.pipe(map((language) => copy[language]));
 const t = (key) => messages.pipe(map((message) => message[key]));
+const displayCopy = messages.pipe(map((message) => message.displayPreview));
+const displayText = (key) => displayCopy.pipe(map((message) => message[key]));
 const themeLabel = combineLatest([theme, messages]).pipe(
   map(([mode, message]) => mode === "dark" ? message.light : message.dark)
 );
@@ -81,10 +85,75 @@ function DownloadButton() {
   </a>;
 }
 
+function DisplayChoice(disconnected, label) {
+  return <button
+    type="button"
+    aria-pressed={displaysDisconnected.pipe(map((value) => String(value === disconnected)))}
+    onClick={() => displaysDisconnected.next(disconnected)}
+  >
+    {displayText(label)}
+  </button>;
+}
+
+function DisplayMonitor(virtual) {
+  const active = displaysDisconnected.pipe(map((disconnected) => virtual === disconnected));
+  const status = combineLatest([displayCopy, active]).pipe(map(([message, isActive]) =>
+    isActive ? message.online : virtual ? message.standby : message.disconnected
+  ));
+  return <div class="display-monitor" data-active={active.pipe(map(String))}>
+    <div class="monitor-label">
+      <span>{icon("remote")}{displayText(virtual ? "virtual" : "physical")}</span>
+      <span class="monitor-status">{status}</span>
+    </div>
+    <div class="monitor-screen" aria-hidden="true">
+      <div class="monitor-wallpaper"></div>
+      <div class="monitor-idle">{icon("awake")}</div>
+      <div class="monitor-window">
+        <div class="monitor-window-title">
+          <span class="window-controls"><i></i><i></i><i></i></span>
+          <span>{displayText("task")}</span>
+        </div>
+        <div class="monitor-rows">
+          {["opened", "checked", "report"].map((step, index) =>
+            <div class={index === 2 ? "monitor-row is-running" : "monitor-row"}>
+              {index === 2 ? <i></i> : icon("check")}
+              <span>{displayText(step)}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  </div>;
+}
+
+function DisplayDemo() {
+  const outcome = combineLatest([displayCopy, displaysDisconnected]).pipe(
+    map(([message, disconnected]) => disconnected ? message.virtualStatus : message.physicalStatus)
+  );
+  return <section class="display-demo" id="display-demo" aria-labelledby="display-demo-title">
+    <div class="display-demo-header">
+      <h2 id="display-demo-title">{displayText("title")}</h2>
+      <div class="display-controls" role="group" aria-label={displayText("controlLabel")}>
+        {DisplayChoice(false, "screensOn")}
+        {DisplayChoice(true, "screensOff")}
+      </div>
+    </div>
+    <div class="display-monitors">
+      {DisplayMonitor(false)}
+      {DisplayMonitor(true)}
+    </div>
+    <div class="display-feedback" role="status">
+      <span class="awake-indicator" aria-hidden="true"></span>
+      <strong>{displayText("awake")}</strong>
+      <span>{outcome}</span>
+    </div>
+  </section>;
+}
+
 function Storyboard() {
   return <figure class="storyboard">
     <div class="comic-art">
-      <img src={comic} width="1280" height="960" alt={t("storyAlt")} fetchpriority="high" />
+      <img src={comic} width="1280" height="960" alt={t("storyAlt")} loading="lazy" />
       <ol class="comic-captions" role="list">
         {[0, 1, 2, 3].map((index) => <li>{messages.pipe(map(({ storySteps }) => storySteps[index]))}</li>)}
       </ol>
@@ -152,6 +221,7 @@ function App() {
       <div class="header-inner">
         {Brand()}
         <nav aria-label={t("nav")}>
+          <a class="story-nav-link" href="#how-it-works">{t("howItWorks")}</a>
           <a href="#features">{t("features")}</a>
           <a href="#download">{t("download")}</a>
         </nav>
@@ -174,8 +244,17 @@ function App() {
           <p class="hero-description">{t("heroText")}</p>
           <div class="hero-action">
             {DownloadButton()}
-            <small>{t("requirements")}</small>
+            <a class="secondary-button" href="#display-demo">{t("previewCta")}</a>
           </div>
+          <small class="hero-requirements">{t("requirements")}</small>
+        </div>
+        {DisplayDemo()}
+      </section>
+      <section class="story-section container" id="how-it-works" aria-labelledby="story-title">
+        <div class="story-copy">
+          <p class="eyebrow">{t("howItWorks")}</p>
+          <h2 id="story-title">{t("storyHeading")}</h2>
+          <p>{t("storyText")}</p>
         </div>
         {Storyboard()}
       </section>
@@ -235,6 +314,7 @@ function App() {
 }
 
 render(() => <App />, document.getElementById("app"));
+installHeaderRefraction(document.querySelector(".site-header"));
 
 try {
   const response = await fetch(releasesApi, { signal: AbortSignal.timeout(5000) });

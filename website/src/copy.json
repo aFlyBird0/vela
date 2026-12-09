@@ -1,6 +1,6 @@
 {
   "en": {
-    "title": "Vela — Keep Computer Use running on your Mac",
+    "title": "Vela — Screens off. Work goes on.",
     "skip": "Skip to content",
     "nav": "Main navigation",
     "features": "Features",
@@ -8,10 +8,10 @@
     "language": "Switch to Simplified Chinese",
     "light": "Switch to light appearance",
     "dark": "Switch to dark appearance",
-    "heroLabel": "For Computer Use on Mac",
-    "heroFirst": "Physical screens off.",
-    "heroSecond": "Agent still working.",
-    "heroText": "Vela keeps your Mac awake after disconnecting built-in and external displays. Computer Use agents that support virtual displays can keep seeing and controlling the desktop.",
+    "heroLabel": "Vela for macOS",
+    "heroFirst": "Screens off.",
+    "heroSecond": "Work goes on.",
+    "heroText": "Disconnect built-in and external displays while your Mac stays awake. Let tasks finish and reach your desktop from another device.",
     "storyAlt": "Four panels show a worker leaving for lunch, their physical screens going dark, an Agent checking orders on a virtual display, and the worker returning to a lock screen.",
     "storySteps": [
       "Start checking orders",
@@ -22,7 +22,7 @@
     "storyCaption": "Move the mouse when you return to restore the physical displays. You can choose to show the macOS Lock Screen first.",
     "downloadMac": "Download for Mac",
     "requirements": "macOS 26+ · Apple silicon",
-    "featureHeading": "Ready when you are.",
+    "featureHeading": "A Mac you can come back to.",
     "demoLabel": "Feature preview",
     "previewNote": "Illustrative preview",
     "demos": [
@@ -87,7 +87,7 @@
         "note": "Authenticate to connect, then choose a physical or virtual display."
       }
     ],
-    "downloadHeading": "Make yourself at home.",
+    "downloadHeading": "Get Vela for your Mac.",
     "install": "Open the disk image and drag Vela to Applications. Vela Connect is included.",
     "releaseNotes": "Release notes",
     "checksums": "SHA-256 checksums",
@@ -97,10 +97,32 @@
     "signedDmg": "Signed DMG",
     "petAction": "Say hello to Vela",
     "petCaption": "Say hello",
-    "petReply": "Vela says hello!"
+    "petReply": "Vela says hello!",
+    "previewCta": "Try the preview",
+    "howItWorks": "How it works",
+    "storyHeading": "Go to lunch. Leave the task running.",
+    "storyText": "A Computer Use agent that supports virtual displays can keep checking a page while the screens at your desk are off. Move the mouse when you get back to start restoring them.",
+    "displayPreview": {
+      "title": "Interactive display preview",
+      "controlLabel": "Physical display state",
+      "screensOn": "Screens on",
+      "screensOff": "Screens off",
+      "physical": "Physical display",
+      "virtual": "Virtual display",
+      "online": "Active",
+      "standby": "Standby",
+      "disconnected": "Disconnected",
+      "awake": "Mac stays awake",
+      "virtualStatus": "Work continues on the virtual screen.",
+      "physicalStatus": "The workspace is back on the physical screen.",
+      "task": "QA checks",
+      "opened": "Open preview",
+      "checked": "Check layout",
+      "report": "Save notes"
+    }
   },
   "zh-CN": {
-    "title": "Vela — 断开物理屏，让 Computer Use 继续工作",
+    "title": "Vela — 屏幕熄了，Mac 继续工作",
     "skip": "跳转到内容",
     "nav": "主导航",
     "features": "功能",
@@ -108,10 +130,10 @@
     "language": "切换到英文",
     "light": "切换到浅色外观",
     "dark": "切换到深色外观",
-    "heroLabel": "适用于 Mac 上的 Computer Use",
-    "heroFirst": "物理屏断开，",
-    "heroSecond": "Agent 继续工作。",
-    "heroText": "Vela 断开内置屏和外接显示器的输出，同时让 Mac 保持唤醒。支持虚拟屏的 Computer Use Agent 可以继续截图、点击和输入。",
+    "heroLabel": "Vela 原生 macOS 应用",
+    "heroFirst": "屏幕熄了，",
+    "heroSecond": "Mac 继续工作。",
+    "heroText": "离开工位时，断开内置屏和外接显示器。Mac 保持唤醒，任务继续运行，需要时还可以从另一台设备连回桌面。",
     "storyAlt": "四格漫画。员工离席去午休，内置屏和外接显示器变黑，Agent 在虚拟屏上继续核对订单。员工回来用鼠标恢复屏幕，看到的是锁屏界面。",
     "storySteps": [
       "午休前，启动订单核对",
@@ -122,7 +144,7 @@
     "storyCaption": "回到工位后，动一下鼠标即可开始恢复物理屏。可以选择先显示 macOS 锁屏。",
     "downloadMac": "下载 Mac 版",
     "requirements": "macOS 26 或更高版本 · Apple 芯片",
-    "featureHeading": "随时待命。",
+    "featureHeading": "随时连回你的 Mac。",
     "demoLabel": "功能预览",
     "previewNote": "功能示意",
     "demos": [
@@ -187,7 +209,7 @@
         "note": "验证身份后即可连接，并选择物理显示器或虚拟显示器。"
       }
     ],
-    "downloadHeading": "把 Vela 带回桌面。",
+    "downloadHeading": "下载 Mac 版 Vela。",
     "install": "打开磁盘映像，将 Vela 拖入「应用程序」。安装包已包含 Vela Connect。",
     "releaseNotes": "版本说明",
     "checksums": "SHA-256 校验值",
@@ -197,6 +219,28 @@
     "signedDmg": "已签名的 DMG",
     "petAction": "向 Vela 打声招呼",
     "petCaption": "打个招呼",
-    "petReply": "Vela 向你打招呼！"
+    "petReply": "Vela 向你打招呼！",
+    "previewCta": "体验屏幕切换",
+    "howItWorks": "使用场景",
+    "storyHeading": "去吃午饭，任务接着跑。",
+    "storyText": "离开工位后，支持虚拟屏的 Computer Use Agent 依然可以继续操作页面。回来动一下鼠标，就能开始恢复屏幕。",
+    "displayPreview": {
+      "title": "屏幕切换演示",
+      "controlLabel": "物理屏状态",
+      "screensOn": "显示物理屏",
+      "screensOff": "断开物理屏",
+      "physical": "物理屏",
+      "virtual": "虚拟屏",
+      "online": "使用中",
+      "standby": "待命",
+      "disconnected": "已断开",
+      "awake": "Mac 保持唤醒",
+      "virtualStatus": "任务在虚拟屏上继续运行。",
+      "physicalStatus": "工作桌面已恢复到物理屏。",
+      "task": "上线验收",
+      "opened": "打开预览",
+      "checked": "检查页面布局",
+      "report": "保存验收记录"
+    }
   }
 }
