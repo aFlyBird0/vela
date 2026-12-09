@@ -135,7 +135,7 @@ function Companion() {
 function App() {
   return <>
     <a class="skip-link" href="#main">{t("skip")}</a>
-    <header class="site-header" id="top">
+    <header class="site-header">
       <div class="header-inner">
         {Brand()}
         <nav aria-label={t("nav")}>
