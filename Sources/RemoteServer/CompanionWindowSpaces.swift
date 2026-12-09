@@ -26,6 +26,7 @@ struct CompanionWindowSpaces {
     }()
 
     private var displays: [UInt64: CGDirectDisplayID] = [:]
+    private var tileDisplays: [CGWindowID: CGDirectDisplayID] = [:]
     private(set) var presentations: [CGWindowID: Presentation] = [:]
     init(ids: [CGDirectDisplayID]) {
         guard let api = Self.api, let entries = api.displays(api.connection())?.takeRetainedValue() as? [[String: Any]] else {
@@ -52,6 +53,7 @@ struct CompanionWindowSpaces {
                       let tiles = layout["TileSpaces"] as? [[String: Any]] else { continue }
                 for tile in tiles {
                     if let id = tile["fs_wid"] as? CGWindowID {
+                        if let uuid = entry["Display Identifier"] as? String { tileDisplays[id] = byUUID[uuid] }
                         presentations[id] = tiles.count == 1 ? .fullscreen : .tiled
                     }
                 }
@@ -59,7 +61,13 @@ struct CompanionWindowSpaces {
         }
     }
 
+    func fullscreenDisplay(_ number: CGWindowID) -> CGDirectDisplayID? {
+        presentations[number] == .fullscreen ? tileDisplays[number] : nil
+    }
+
     func membership(_ number: CGWindowID) -> (hasSpace: Bool, display: CGDirectDisplayID?)? {
+        // A fullscreen tile explicitly names its window even on an inactive desktop.
+        if let display = tileDisplays[number] { return (true, display) }
         guard let api = Self.api, let spaces = api.membership(api.connection(), 7, [number] as CFArray)?
             .takeRetainedValue() as? [UInt64] else { return nil }
         return membership(in: spaces)

@@ -46,6 +46,19 @@ public struct PhysicalDisplaySnapshot {
     public let privacyConfigurations: [UInt32: VirtualDisplayConfiguration]
     public let desktopBounds: [UInt32: CGRect]
 
+    public func restoredPhysicalTargets(for sources: Set<UInt32>) -> [UInt32: UInt32]? {
+        guard let online = BlackoutLayout.onlineDisplays() else { return nil }
+        var targets: [UInt32: UInt32] = [:]
+        for display in displays where sources.contains(display.id) {
+            guard let target = display.resolve(in: online), CGDisplayIsActive(target) != 0,
+                  CGDisplayMirrorsDisplay(target) == kCGNullDirectDisplay,
+                  CGDisplayBounds(target) == desktopBounds[display.id] else { return nil }
+            targets[display.id] = target
+        }
+        guard targets.count == sources.count, Set(targets.values).count == targets.count else { return nil }
+        return targets
+    }
+
     public init() throws {
         guard let ids = BlackoutLayout.onlineDisplays() else { throw RemoteError.message("Unable to read the display layout.") }
         mainID = CGMainDisplayID()

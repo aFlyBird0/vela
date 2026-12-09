@@ -56,6 +56,8 @@ public struct CompanionWindowLayout: @unchecked Sendable {
         let resolvedAfterSwitch: Int
         let unresolved: Int
         let placed: Int
+        let retryable: Set<CGWindowID>
+        let interrupted: Bool
         let placementDetails: String
         let alternateLookupOwners: String
         let unresolvedLookups: String
@@ -202,14 +204,54 @@ public struct CompanionWindowLayout: @unchecked Sendable {
     }
 
     func moveToReplacements(_ replacements: [CGDirectDisplayID: CGDirectDisplayID]) async -> PlacementResult {
-        await withCheckedContinuation { continuation in
-            Self.queue.async { continuation.resume(returning: placeWindows(replacements)) }
+        await placeWindows(on: replacements, retiredDisplays: Set(replacements.keys), physicalReturn: false,
+                           cancellation: Progress(totalUnitCount: 1))
+    }
+
+    func fullscreenWindows(on physical: Set<CGDirectDisplayID>) -> Self? {
+        let rows = visibleWindows.filter { physical.contains($0.displayID) && $0.presentation == .fullscreen }
+        return selecting(Set(rows.map(\.number)))
+    }
+
+    func selecting(_ numbers: Set<CGWindowID>) -> Self? {
+        let rows = visibleWindows.filter { numbers.contains($0.number) }
+        guard !rows.isEmpty else { return nil }
+        return Self(screens: screens, windows: windows.filter { $0.number.map(numbers.contains) == true },
+                    visibleWindows: rows, visibleCount: rows.count, captureTimedOut: captureTimedOut,
+                    initialWindowCount: rows.count)
+    }
+
+    func physicalReturnReady(targets: [CGDirectDisplayID: CGDirectDisplayID], retired: Set<CGDirectDisplayID>,
+                             isOnline: (CGDirectDisplayID) -> Bool, activeBounds: (CGDirectDisplayID) -> CGRect?) -> Bool {
+        !retired.contains(where: isOnline) && targets.allSatisfy { source, target in
+            guard let original = screens[source], let current = activeBounds(target) else { return false }
+            return current == original
         }
     }
 
-    private func placeWindows(_ replacements: [CGDirectDisplayID: CGDirectDisplayID]) -> PlacementResult {
+    func placeWindows(on targets: [CGDirectDisplayID: CGDirectDisplayID], retiredDisplays: Set<CGDirectDisplayID>,
+                      physicalReturn: Bool, cancellation: Progress) async -> PlacementResult {
+        await withCheckedContinuation { continuation in
+            Self.queue.async {
+                let ready = {
+                    guard !cancellation.isCancelled, Self.desktopIsAvailable else { return false }
+                    let online = { (id: CGDirectDisplayID) in CGDisplayIsOnline(id) != 0 }
+                    if physicalReturn {
+                        return physicalReturnReady(targets: targets, retired: retiredDisplays, isOnline: online) { id in
+                            guard CGDisplayIsActive(id) != 0, CGDisplayMirrorsDisplay(id) == 0 else { return nil }
+                            return CGDisplayBounds(id)
+                        }
+                    }
+                    return !retiredDisplays.contains(where: online)
+                }
+                continuation.resume(returning: placeWindows(targets, physicalReturn: physicalReturn, ready: ready))
+            }
+        }
+    }
+
+    private func placeWindows(_ replacements: [CGDirectDisplayID: CGDirectDisplayID], physicalReturn: Bool,
+                              ready: @escaping () -> Bool) -> PlacementResult {
         let records = visibleWindows.filter { replacements[$0.displayID] != nil }
-        let ready = { Self.desktopIsAvailable && replacements.keys.allSatisfy { CGDisplayIsOnline($0) == 0 } }
         var handles = Dictionary(uniqueKeysWithValues: windows.compactMap { window in
             window.number.map { ($0, window) }
         })
@@ -241,7 +283,6 @@ public struct CompanionWindowLayout: @unchecked Sendable {
                 }
             }
             let active = Self.activeScreens()
-            let spaces = CompanionWindowSpaces(ids: Array(active.keys))
             for record in records {
                 guard ready() else { break }
                 let number = record.number
@@ -250,14 +291,19 @@ public struct CompanionWindowLayout: @unchecked Sendable {
                     outcomes[number]?.reason = "target-offline"
                     continue
                 }
-                guard var outcome = outcomes[number], let observed = Self.windowServerFrame(number) else {
+                let spaces = CompanionWindowSpaces(ids: Array(active.keys))
+                // An inactive fullscreen Space can still name its owning display when
+                // the single-window query temporarily omits the window's bounds.
+                guard var outcome = outcomes[number], let observed = Self.windowServerFrame(number) ??
+                    spaces.fullscreenDisplay(number).flatMap({ active[$0] }) else {
                     outcomes[number]?.reason = "window-closed"
                     continue
                 }
                 let actual = spaces.membership(number)?.display ?? Self.screen(for: observed, in: active)
                 let desired = Self.translatedFrame(record.frame, from: source, to: bounds)
                 let mayMove = { ready() && CGDisplayIsActive(target) != 0 && CGDisplayBounds(target) == bounds }
-                if handles[number] == nil, actual != target || !Self.framesMatch(observed, desired),
+                if handles[number] == nil, actual != target || !Self.framesMatch(observed, desired) ||
+                    (record.presentation == .fullscreen && spaces.presentations[number] == nil),
                    record.presentation != .tiled, !outcome.triedWindowMenu {
                     outcome.triedWindowMenu = true
                     let sameOwner = Set(records.lazy.filter { $0.owner == record.owner }.map(\.number))
@@ -302,7 +348,7 @@ public struct CompanionWindowLayout: @unchecked Sendable {
                     case .move:
                         outcome.attemptedFullscreen = true
                         Self.placeFullscreen(window, target: target, bounds: bounds, active: active,
-                                             outcome: &outcome, mayMove: mayMove)
+                                             physicalReturn: physicalReturn, outcome: &outcome, mayMove: mayMove)
                     case .alreadyPlaced: outcome.reason = "fullscreen-on-target"
                     case .unknownSpace: outcome.reason = "unidentified-fullscreen-space"
                     case .alreadyAttempted: break
@@ -317,7 +363,7 @@ public struct CompanionWindowLayout: @unchecked Sendable {
                     let windowed = Self.translatedFrame(observed, from: from, to: bounds)
                     Self.place(element, at: windowed, current: observed, forcePosition: actual != target, outcome: &outcome, mayMove: mayMove)
                     if mayMove(), Self.waitFor(1.5, whileAllowed: mayMove, until: {
-                        Self.windowServerFrame(number).flatMap { Self.screen(for: $0, in: active) } == target
+                        Self.windowIsOnDisplay(number, target: target, active: active)
                     }) {
                         outcome.fullscreen.append(AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, kCFBooleanTrue).rawValue)
                         outcome.reason = "fullscreen-reentry"
@@ -332,6 +378,8 @@ public struct CompanionWindowLayout: @unchecked Sendable {
         Thread.sleep(forTimeInterval: 0.2)
         var details: [String] = []
         var unresolvedLookups: [String] = []
+        var retryable = Set<CGWindowID>()
+        let interrupted = !ready()
         var placed = 0
         let active = Self.activeScreens()
         let spaces = CompanionWindowSpaces(ids: Array(active.keys))
@@ -339,10 +387,10 @@ public struct CompanionWindowLayout: @unchecked Sendable {
             let number = record.number
             guard let target = replacements[record.displayID], let outcome = outcomes[number] else { continue }
             let observed = Self.windowServerFrame(number)
-            let actual = observed.flatMap { spaces.membership(number)?.display ?? Self.screen(for: $0, in: active) }
+            let actual = spaces.membership(number)?.display ?? observed.flatMap { Self.screen(for: $0, in: active) }
             let fullscreenRequired = record.presentation == .fullscreen || outcome.attemptedFullscreen
             let modeMatches = !fullscreenRequired || spaces.presentations[number] == .fullscreen ||
-                handles[number].flatMap { Self.attribute($0.element, "AXFullScreen") as? Bool } == true
+                (spaces.presentations[number] == nil && handles[number].flatMap { Self.attribute($0.element, "AXFullScreen") as? Bool } == true)
             var positionMatches = false
             var sizeMatches = false
             if let observed, let bounds = active[target], let source = screens[record.displayID] {
@@ -352,6 +400,10 @@ public struct CompanionWindowLayout: @unchecked Sendable {
             }
             let exact = actual == target && modeMatches && positionMatches && sizeMatches
             if exact { placed += 1 }
+            else if interrupted || (observed != nil || spaces.presentations[number] != nil) &&
+                !["application-hidden", "minimized", "split-view"].contains(outcome.reason) {
+                retryable.insert(number)
+            }
             var reason = outcome.reason
             if exact && outcome.position.isEmpty && outcome.fullscreen.isEmpty && outcome.size.isEmpty { reason = "already-in-place" }
             if !exact && !ready() { reason = "transition-ended/\(reason)" }
@@ -364,7 +416,7 @@ public struct CompanionWindowLayout: @unchecked Sendable {
         }
         let alternateOwners = Set(handles.values.compactMap(\.alternateLookupOwner))
         return PlacementResult(saved: records.count, resolvedAfterSwitch: Set(handles.keys).subtracting(captured).count,
-                               unresolved: unresolvedLookups.count, placed: placed, placementDetails: details.joined(separator: " | "),
+                               unresolved: unresolvedLookups.count, placed: placed, retryable: retryable, interrupted: interrupted, placementDetails: details.joined(separator: " | "),
                                alternateLookupOwners: alternateOwners.sorted().map(String.init).joined(separator: ","),
                                unresolvedLookups: unresolvedLookups.joined(separator: " | "))
     }
@@ -500,6 +552,13 @@ public struct CompanionWindowLayout: @unchecked Sendable {
         values.isEmpty ? "not-attempted" : values.map(String.init).joined(separator: "/")
     }
 
+    private static func windowIsOnDisplay(_ number: CGWindowID, target: CGDirectDisplayID,
+                                          active: [CGDirectDisplayID: CGRect]) -> Bool {
+        let spaces = CompanionWindowSpaces(ids: Array(active.keys))
+        let display = spaces.membership(number)?.display ?? windowServerFrame(number).flatMap { screen(for: $0, in: active) }
+        return display == target
+    }
+
     private static func windowServerFrame(_ number: CGWindowID) -> CGRect? {
         guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]],
               let item = list.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == number }),
@@ -611,7 +670,7 @@ public struct CompanionWindowLayout: @unchecked Sendable {
     }
 
     private static func placeFullscreen(_ window: Window, target: CGDirectDisplayID, bounds: CGRect,
-                                        active: [CGDirectDisplayID: CGRect], outcome: inout Outcome, mayMove: () -> Bool) {
+                                        active: [CGDirectDisplayID: CGRect], physicalReturn: Bool, outcome: inout Outcome, mayMove: () -> Bool) {
         let element = window.element
         guard let number = window.number, identity(of: element) == number, mayMove(), isSettable(element, "AXFullScreen") else {
             outcome.reason = "fullscreen-read-only"
@@ -631,10 +690,13 @@ public struct CompanionWindowLayout: @unchecked Sendable {
                 let restored = waitFor(2, whileAllowed: mayMove, until: {
                     attribute(element, "AXFullScreen") as? Bool == true
                 })
-                if !restored { outcome.reason += "/fullscreen-reentry-pending"; finishFullscreenAfterRecovery(element, number: number, physical: window.displayID, replacement: target) }
+                if !restored {
+                    outcome.reason += "/fullscreen-reentry-pending"
+                    if !physicalReturn { finishFullscreenAfterRecovery(element, number: number, physical: window.displayID, replacement: target) }
+                }
             } else {
                 outcome.reason += "/fullscreen-reentry-pending"
-                finishFullscreenAfterRecovery(element, number: number, physical: window.displayID, replacement: target)
+                if !physicalReturn { finishFullscreenAfterRecovery(element, number: number, physical: window.displayID, replacement: target) }
             }
         }
         var previous: CGRect?
@@ -651,7 +713,7 @@ public struct CompanionWindowLayout: @unchecked Sendable {
         let desired = translatedFrame(current, from: source, to: bounds)
         place(element, at: desired, current: current, forcePosition: true, outcome: &outcome, mayMove: mayMove)
         let moved = waitFor(1.5, whileAllowed: mayMove) {
-            windowServerFrame(number).flatMap { screen(for: $0, in: active) } == target
+            windowIsOnDisplay(number, target: target, active: active)
         }
         outcome.reason = moved ? "fullscreen-moved" : "fullscreen-windowed-move-incomplete"
     }

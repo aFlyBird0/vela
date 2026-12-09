@@ -324,4 +324,55 @@ final class BlackoutProperties: XCTestCase {
             }
         }
     }
+
+    func testPhysicalReturnKeepsEveryStandaloneFullscreenWindowOnItsOriginalScreen() throws {
+        for count in 2...4 {
+            let sources = (1...count).map(UInt32.init)
+            let screens = Dictionary(uniqueKeysWithValues: sources.map { id in
+                (id, CGRect(x: -1200 * Int(id - 1), y: 0, width: 1200, height: 900))
+            })
+            let targets = Dictionary(uniqueKeysWithValues: sources.map { ($0, $0 + 30) })
+            let retired = Set(sources.map { $0 + 100 })
+            let byUUID = Dictionary(uniqueKeysWithValues: sources.map { ("display-\($0)", $0) })
+            // Four inactive fullscreen Spaces per display; geometry alone points at the primary.
+            let entries: [[String: Any]] = sources.map { id in
+                let spaces: [[String: Any]] = (0..<4).map { index in
+                    let number = id * 10 + UInt32(index)
+                    return ["ManagedSpaceID": UInt64(number), "TileLayoutManager": ["TileSpaces": [["fs_wid": number]]]]
+                }
+                return ["Display Identifier": "display-\(id)", "Spaces": spaces]
+            }
+            let owner = getpid() + 1
+            for order in [entries, Array(entries.reversed())] {
+                let spaces = CompanionWindowSpaces(entries: order, byUUID: byUUID)
+                let ids = spaces.presentations.keys.sorted()
+                let rows: [[String: Any]] = ids.map { number in
+                    [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: owner, kCGWindowLayer as String: 0,
+                     kCGWindowBounds as String: screens[1]!.dictionaryRepresentation, kCGWindowIsOnscreen as String: false]
+                }
+                let (saved, visible) = CompanionWindowLayout.inventory(rows, screens: screens, regular: [owner],
+                    presentations: spaces.presentations, membershipForWindow: spaces.membership)
+                let extra = CompanionWindowLayout.VisibleWindow(number: 1000, owner: owner, displayID: 1,
+                                                                frame: screens[1]!, presentation: .tiled)
+                let capture = CompanionWindowLayout(screens: screens, windows: [], visibleWindows: saved + [extra],
+                    visibleCount: visible, captureTimedOut: true, initialWindowCount: saved.count + 1)
+                let plan = try XCTUnwrap(capture.fullscreenWindows(on: Set(sources)))
+                XCTAssertEqual(plan.visibleWindows.count, count * 4)
+                for window in plan.visibleWindows {
+                    XCTAssertEqual(targets[window.displayID], window.number / 10 + 30)
+                    XCTAssertEqual(window.frame, screens[window.number / 10])
+                }
+                let active = Dictionary(uniqueKeysWithValues: sources.map { (targets[$0]!, screens[$0]!) })
+                for online in [Set(active.keys), Set(active.keys).union([retired.first!])] {
+                    XCTAssertEqual(plan.physicalReturnReady(targets: targets, retired: retired,
+                        isOnline: online.contains, activeBounds: { active[$0] }), online.isDisjoint(with: retired))
+                }
+                XCTAssertFalse(plan.physicalReturnReady(targets: targets, retired: retired, isOnline: { _ in false },
+                    activeBounds: { active[$0]?.offsetBy(dx: 1, dy: 0) }))
+                let retry = try XCTUnwrap(plan.selecting([12, 22]))
+                XCTAssertEqual(Set(retry.visibleWindows.map(\.number)), [12, 22])
+                XCTAssertEqual(Set(retry.visibleWindows.map(\.displayID)), [1, 2])
+            }
+        }
+    }
 }

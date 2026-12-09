@@ -1,0 +1,9 @@
+# Restoring standalone fullscreen windows to physical displays
+
+The December 9 session at 14:25 local time (UTC+8) recorded 13 windows on the switch to virtual displays. Eight had an exact final placement. There was no corresponding measurement after returning to the physical displays. The service kept the countdown window snapshot in a local variable during disconnect. Its physical recovery path restored display modes and arrangement, then retired the virtual displays without reconciling fullscreen Space ownership.
+
+Build 1313 retains the original standalone fullscreen window IDs and their source screens in memory through the round trip. Once the virtual and privacy displays retire, the normal service tick waits for an unlocked local console and the original physical targets and bounds. It verifies each fullscreen Space's owner, corrects displaced windows through Accessibility, and records the result with stage `physical-return`. A retry uses the remaining window IDs. Starting another blackout supersedes the pending work. Native split-view groups are excluded.
+
+The property fixture puts four standalone fullscreen Spaces on each of two to four displays, varies display enumeration order, gives every window identical apparent bounds, and omits all initial AX handles. It verifies the original target for every window, including when physical display IDs change, and the selection of individual windows for retry. It also verifies that a remaining virtual output or shifted physical bounds prevents placement.
+
+A read-only query of the actual WindowServer reported two active displays with two standalone fullscreen windows on each. All four window numbers mapped to an owning display through the tile metadata. This query did not disconnect a physical display or move a window. The live round-trip procedure is in TESTING.txt.
