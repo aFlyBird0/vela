@@ -57,7 +57,7 @@ export default {
     new rspack.HtmlRspackPlugin({ template: "./index.html" }),
     new rspack.CopyRspackPlugin({
       patterns: [
-        { from: "assets/favicon.svg", to: "favicon.svg" },
+        { from: "assets/vela-mark.svg", to: "vela-mark.svg" },
         { from: path.join(xsolid, "LICENSE"), to: "licenses/xsolid.txt" },
         { from: "node_modules/rxjs/LICENSE.txt", to: "licenses/rxjs.txt" },
         { from: "node_modules/@fontsource-variable/newsreader/LICENSE", to: "licenses/newsreader.txt" },

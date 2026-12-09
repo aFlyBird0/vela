@@ -70,7 +70,7 @@ function toggleTheme() {
 
 function Brand() {
   return <a class="brand" href="#top">
-    <img src="./favicon.svg" width="28" height="28" alt="" />
+    <img src="./vela-mark.svg" width="28" height="28" alt="" />
     <span>Vela</span>
   </a>;
 }
